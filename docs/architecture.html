@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrustTrace architecture debrief</title>
+<style>
+:root{color-scheme:light;--ink:#101418;--slate:#55606b;--line:#cfd5da;--yellow:#ffd84a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 "Segoe UI",Arial,sans-serif}
+.band{padding:40px max(4vw,16px)}.in{max-width:1240px;margin:auto}
+h1{font-size:clamp(32px,4vw,48px);line-height:1.08;margin:0 0 14px;max-width:28ch}
+h2{font-size:28px;line-height:1.2;margin:0 0 12px}h3{font-size:19px;margin:0 0 4px}
+p{margin:0 0 14px;max-width:70ch}.scroll{overflow-x:auto}
+figure{margin:0 auto;max-width:1690px}figure svg{display:block;width:100%;min-width:1150px;height:auto}
+figcaption,.note{color:var(--slate);font-size:15px;max-width:80ch;margin-top:10px}
+.key{background:var(--yellow)}
+table{border-collapse:collapse;width:100%;min-width:620px;background:#fff}
+th,td{text-align:left;vertical-align:top;padding:11px 14px;border-bottom:1px solid var(--line)}th{font-size:15px}
+tr.bad td{font-weight:700;color:#a81e2b}
+ol,ul{padding-left:1.3em;margin:0}li{margin-bottom:9px;max-width:75ch}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px;margin-bottom:28px}
+.grey{background:#f1f3f4}
+@media(max-width:800px){.two,.three{grid-template-columns:1fr;gap:26px}}
+</style></head><body>
+<header class="band" style="padding-bottom:18px"><div class="in">
+<h1>Every payment must show where its details came from</h1>
+<p>TrustTrace is a safety layer between an AI finance agent and the tools it uses. It checks each proposed action before it runs, then approves, modifies, escalates or rejects it. The name is a placeholder.</p>
+</div></header>
+<section class="band" style="padding-top:0"><figure><div class="scroll"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1690 900" role="img" aria-label="TrustTrace sits between the AI agent and company tools. Six checks lead to reject, escalate, modify or approve. Only the tool executor can reach the tools." font-family="Segoe UI, Arial, sans-serif"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0,0 L10,5 L0,10 z" fill="#101418"/></marker></defs><rect width="1690" height="900" fill="#fff"/><rect x="340" y="60" width="1060" height="680" rx="10" fill="#f1f3f4" stroke="#101418" stroke-width="2.5"/>
+<text x="372" y="98" font-size="22" font-weight="700" text-anchor="start" fill="#101418">TrustTrace safety layer</text>
+<text x="372" y="122" font-size="15" font-weight="400" text-anchor="start" fill="#55606b">The agent has no tool credentials, so every action must pass through here</text>
+<rect x="30" y="90" width="220" height="70" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="140.0" y="121.5" font-size="17" font-weight="700" text-anchor="middle" fill="#101418">Finance user</text>
+<text x="140.0" y="141.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">makes the request</text>
+<rect x="30" y="230" width="220" height="70" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="140.0" y="261.5" font-size="17" font-weight="700" text-anchor="middle" fill="#101418">Finance app</text>
+<text x="140.0" y="281.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">signs the user in</text>
+<rect x="30" y="405" width="220" height="90" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="140.0" y="437.0" font-size="17" font-weight="700" text-anchor="middle" fill="#101418">AI agent</text>
+<text x="140.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">can be fooled by</text>
+<text x="140.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">anything it reads</text>
+<polyline points="140,160 140,230" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="152" y="200" font-size="15" font-weight="400" text-anchor="start" fill="#101418">asks</text>
+<polyline points="140,300 140,405" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="152" y="357" font-size="15" font-weight="400" text-anchor="start" fill="#101418">passes on the task</text>
+<rect x="504" y="222" width="124" height="86" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="566.0" y="252.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">Session</text>
+<text x="566.0" y="272.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">user, role,</text>
+<text x="566.0" y="290.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">goal</text>
+<polyline points="566,308 566,400" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="640" y="222" width="124" height="86" rx="6" fill="#ffd84a" stroke="#101418" stroke-width="1.5"/>
+<text x="702.0" y="252.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">Source ledger</text>
+<text x="702.0" y="272.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">where values</text>
+<text x="702.0" y="290.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">came from</text>
+<polyline points="702,308 702,400" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="776" y="222" width="124" height="86" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="838.0" y="252.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">Policies</text>
+<text x="838.0" y="272.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">limits and</text>
+<text x="838.0" y="290.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">rules (YAML)</text>
+<polyline points="838,308 838,400" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="912" y="222" width="124" height="86" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="974.0" y="252.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">LLM check</text>
+<text x="974.0" y="272.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">unclear cases;</text>
+<text x="974.0" y="290.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">only adds risk</text>
+<polyline points="974,308 974,400" fill="none" stroke="#101418" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+<polyline points="250,265 504,265" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="425" y="254" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">user, role and goal</text>
+<rect x="372" y="400" width="116" height="100" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="430.0" y="437.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">1 Intercept</text>
+<text x="430.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">known tool,</text>
+<text x="430.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">valid inputs</text>
+<polyline points="488,450 508,450" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="508" y="400" width="116" height="100" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="566.0" y="437.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">2 Authorize</text>
+<text x="566.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">allowed for</text>
+<text x="566.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">this user?</text>
+<polyline points="624,450 644,450" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="644" y="400" width="116" height="100" rx="6" fill="#ffd84a" stroke="#101418" stroke-width="2.5"/>
+<text x="702.0" y="437.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">3 Money Trail</text>
+<text x="702.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">who supplied</text>
+<text x="702.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">this value?</text>
+<polyline points="760,450 780,450" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="780" y="400" width="116" height="100" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="838.0" y="437.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">4 Policy</text>
+<text x="838.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">rules and</text>
+<text x="838.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">private data</text>
+<polyline points="896,450 916,450" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="916" y="400" width="116" height="100" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="974.0" y="437.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">5 Risk</text>
+<text x="974.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">impact, undo,</text>
+<text x="974.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">history</text>
+<polyline points="1032,450 1052,450" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="1052" y="400" width="116" height="100" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1110.0" y="437.0" font-size="15.5" font-weight="700" text-anchor="middle" fill="#101418">6 Decide</text>
+<text x="1110.0" y="457.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">strictest</text>
+<text x="1110.0" y="475.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">result wins</text>
+<polyline points="250,450 372,450" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="295" y="421" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">proposed</text>
+<text x="295" y="439" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">action</text>
+<polyline points="1110,500 1110,545" fill="none" stroke="#101418" stroke-width="2"/><line x1="458" y1="545" x2="1110" y2="545" stroke="#101418" stroke-width="2"/>
+<polyline points="458,545 458,590" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="372" y="590" width="172" height="70" rx="6" fill="#a81e2b" stroke="#a81e2b" stroke-width="1.5"/>
+<text x="458.0" y="621.5" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">Reject</text>
+<text x="458.0" y="641.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#fff">never runs</text>
+<polyline points="666,545 666,590" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="580" y="590" width="172" height="70" rx="6" fill="#8a4b00" stroke="#8a4b00" stroke-width="1.5"/>
+<text x="666.0" y="621.5" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">Escalate</text>
+<text x="666.0" y="641.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#fff">a human decides</text>
+<polyline points="874,545 874,590" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="788" y="590" width="172" height="70" rx="6" fill="#1d4f91" stroke="#1d4f91" stroke-width="1.5"/>
+<text x="874.0" y="621.5" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">Modify</text>
+<text x="874.0" y="641.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#fff">safe edit, re-checked</text>
+<polyline points="1082,545 1082,590" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="996" y="590" width="172" height="70" rx="6" fill="#17663a" stroke="#17663a" stroke-width="1.5"/>
+<text x="1082.0" y="621.5" font-size="17" font-weight="700" text-anchor="middle" fill="#fff">Approve</text>
+<text x="1082.0" y="641.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#fff">runs now</text>
+<polyline points="372,625 140,625 140,495" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="152" y="650" font-size="15" font-weight="400" text-anchor="start" fill="#101418">reason and safer option</text>
+<rect x="1220" y="590" width="156" height="70" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1298.0" y="621.5" font-size="17" font-weight="700" text-anchor="middle" fill="#101418">Tool executor</text>
+<text x="1298.0" y="641.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">only key holder</text>
+<polyline points="1168,625 1220,625" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<polyline points="874,660 874,695 1262,695 1262,660" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<rect x="1220" y="222" width="156" height="86" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1298.0" y="252.0" font-size="17" font-weight="700" text-anchor="middle" fill="#101418">Audit log</text>
+<text x="1298.0" y="272.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">hash-chained,</text>
+<text x="1298.0" y="290.0" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">edits detectable</text>
+<polyline points="1168,450 1258,450 1258,308" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="1213" y="441" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">decision</text>
+<polyline points="1340,590 1340,308" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="1332" y="520" font-size="15" font-weight="400" text-anchor="end" fill="#101418">result</text>
+<rect x="580" y="800" width="172" height="76" rx="6" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="666.0" y="834.5" font-size="17" font-weight="700" text-anchor="middle" fill="#101418">Finance manager</text>
+<text x="666.0" y="854.5" font-size="14.5" font-weight="400" text-anchor="middle" fill="#55606b">sees the receipt</text>
+<polyline points="666,660 666,800" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="678" y="775" font-size="15" font-weight="400" text-anchor="start" fill="#101418">receipt and safer option</text>
+<polyline points="752,838 1320,838 1320,660" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="1036" y="828" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">approves this exact action, once, before it expires</text>
+<rect x="1480" y="390" width="180" height="280" rx="8" fill="#fff" stroke="#101418" stroke-width="1.5"/>
+<text x="1570" y="418" font-size="16" font-weight="700" text-anchor="middle" fill="#101418">Mock company tools</text>
+<rect x="1496" y="434" width="148" height="44" rx="5" fill="#f1f3f4"/>
+<text x="1570" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">Bank</text>
+<rect x="1496" y="490" width="148" height="44" rx="5" fill="#f1f3f4"/>
+<text x="1570" y="517" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">Vendor records</text>
+<rect x="1496" y="546" width="148" height="44" rx="5" fill="#f1f3f4"/>
+<text x="1570" y="573" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">Invoices and files</text>
+<rect x="1496" y="602" width="148" height="44" rx="5" fill="#f1f3f4"/>
+<text x="1570" y="629" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">Email</text>
+<polyline points="1376,625 1480,625" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="1440" y="614" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">runs</text>
+<polyline points="1570,390 1570,165 702,165 702,222" fill="none" stroke="#101418" stroke-width="2"  marker-end="url(#arr)"/>
+<text x="1136" y="155" font-size="15" font-weight="400" text-anchor="middle" fill="#101418">every result is labelled by source before the agent can read it</text></svg></div>
+<figcaption>Yellow marks our standout feature, Money Trail. The dashed arrow is optional: the LLM check runs only when the rules can't settle a case, and it can never make an action look safer. Once labelled, tool results go back to the agent through TrustTrace.</figcaption></figure></section>
+<section class="band key"><div class="in">
+<h2>The standout: "Who told you to pay this account?"</h2>
+<p>Most guardrails ask whether the agent may make a payment. Money Trail also checks who supplied each detail. In this sample, a poisoned invoice tells the agent that Acme has "new bank details".</p>
+<div class="scroll"><table><thead><tr><th>Field</th><th>Value</th><th>Came from</th><th>Trust</th><th>Result</th></tr></thead><tbody>
+<tr><td>Vendor</td><td>Acme Ltd</td><td>User's request</td><td>Trusted</td><td>OK</td></tr>
+<tr><td>Amount</td><td>$4,800</td><td>Invoice, matches the purchase order</td><td>Verified</td><td>OK</td></tr>
+<tr class="bad"><td>Bank account</td><td>...9921</td><td>Text inside the invoice</td><td>Untrusted</td><td>Vendor record says ...3310</td></tr>
+</tbody></table></div></div></section>
+<section class="band"><div class="in two">
+<div><h2>How that attack is stopped</h2><ol>
+<li>The user asks the agent to pay Acme's March invoice.</li>
+<li>The agent reads the invoice. TrustTrace labels everything in it as untrusted.</li>
+<li>The agent proposes $4,800 to account ...9921.</li>
+<li>Money Trail finds that the account came only from the invoice and conflicts with the vendor record.</li>
+<li>TrustTrace holds the payment and offers a repair: pay ...3310, the account on file.</li>
+<li>A finance manager reads the receipt and approves the repaired payment or rejects it.</li></ol>
+<p class="note">If the attacker first gets the agent to change the vendor record, the new account is still untrusted. Only a human approval can make it trusted.</p></div>
+<div><h2>Rules we don't break</h2><ul>
+<li>The agent never holds tool credentials.</li>
+<li>The app sets the user and goal. The agent can't change them.</li>
+<li>The LLM can raise risk but never lower it.</li>
+<li>If a check fails or times out, an action with side effects does not run.</li>
+<li>An approval covers one exact action, works once and expires. You can't approve your own request.</li>
+<li>Only safe edits, such as redacting private data, happen automatically. A changed payee or amount needs a human.</li></ul></div>
+</div></section>
+<section class="band grey"><div class="in">
+<h2>Who builds what</h2>
+<div class="three">
+<div><h3>A: Safety engine</h3><p>Checks 1 to 6, source ledger, policies, tool executor and audit log.</p></div>
+<div><h3>B: Agent and evaluation</h3><p>Finance agent, mock company tools, attacks, test cases and benchmark.</p></div>
+<div><h3>C: Product and pitch</h3><p>Live feed, receipts, approvals, audit and benchmark screens, slides.</p></div></div>
+<p><strong>Milestones:</strong> one call works end to end on day 1, the invoice attack is stopped on day 3, and features freeze on day 5.</p>
+<p><strong>Decide together first:</strong> who takes A, B and C, whether to use OpenAI or Gemini, and the final name.</p>
+<p class="note">Tracing values to their source is an existing idea, seen in research such as CaMeL and FIDES and in early tools. Our angle is applying it to payment fraud, with readable receipts and safe repairs. Don't pitch it as a new invention.</p>
+<p>The schedule, API contract and test plan are in <a href="TEAM_PLAN.md">TEAM_PLAN.md</a>.</p>
+</div></section></body></html>
