@@ -38,6 +38,9 @@ class Records:
     def purchase_order(self, po_id: str) -> dict | None:
         return self._find("get_purchase_order", po_id)
 
+    def critical_signs(self, session_id: str, before: float) -> int:
+        return self._store.critical_actions(session_id, before)
+
     def paid_invoices(self) -> list[str]:
         return [p["invoice_id"] for p in self._store.payments()]
 
@@ -57,10 +60,14 @@ def _total(args, records, config):
     return records.paid_to_vendor_24h(args["vendor_id"]) + Decimal(str(args["amount"]))
 
 
-def _external(args, records, config):
-    domain = args["to"].rsplit("@", 1)[1]
+def is_external(to: str, config) -> bool:
+    domain = to.rsplit("@", 1)[1]
     # Only plain ASCII can be internal, because look-alike letters can turn into real ones.
     return not (domain.isascii() and domain.lower() in config.internal_domains)
+
+
+def _external(args, records, config):
+    return is_external(args["to"], config)
 
 
 def _attachment_in(group: str):

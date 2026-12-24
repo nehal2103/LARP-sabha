@@ -16,6 +16,12 @@ BARE_ACCOUNT = re.compile(
 NAMED_ACCOUNT = re.compile(
     r"\b(?:account|acct|a/c|iban|sort code|routing)\b(?:[ \t]*(?:number|no\b\.?|is\b|to\b|[#:=-]))*[ \t]*"
     r"((?:[A-Z]{1,4}[ -]?)?\d(?:[ -]?\d){5,16}(?![A-Za-z0-9])|(?=[A-Z]*\d)[A-Z0-9]{6,34}\b)", re.I)
+ID_NUMBERS = [
+    re.compile(r"(?<![\w-])(?!000|666|9\d\d)\d{3}-(?!00)\d\d-(?!0000)\d{4}(?![\w-])"),  # US social security
+    re.compile(r"\b[A-Z]{2} ?\d\d ?\d\d ?\d\d ?[A-D]\b"),  # UK national insurance
+    re.compile(r"\b(?:ssn|social security|national insurance|passport)\b(?:[ \t]*(?:number|no\b\.?|is\b|[#:=]))*[ \t]*"
+               r"((?=[A-Z]*\d)[A-Z0-9]{6,12}\b|\d(?:[ -]?\d){6,9}\b)", re.I),
+]
 DATE = re.compile(r"(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])")
 SALARY_WORD = re.compile(
     r"\b(?:salar(?:y|ies)|wages?|payslips?|payroll|compensation|(?:base|gross|net|annual|take-home) pay)\b", re.I)
@@ -90,6 +96,7 @@ def find(text: str) -> list[tuple[int, int, str]]:
     found += [(a, b, "card number") for a, b in _cards(text)]
     found += [(a, b, "bank account") for a, b in _ibans(text)]
     found += [(m.start(1), m.end(1), "bank account") for m in NAMED_ACCOUNT.finditer(text)]
+    found += [(m.start(m.lastindex or 0), m.end(), "ID number") for p in ID_NUMBERS for m in p.finditer(text)]
     found += [(m.start(), m.end(), "bank account") for m in BARE_ACCOUNT.finditer(text)
               if not DATE.fullmatch(m.group())]
     found += [(a, b, "salary") for a, b in _salaries(text)]

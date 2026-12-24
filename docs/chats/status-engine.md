@@ -14,7 +14,7 @@ Updated 24 December 2026.
 | Internal file to an outsider | Escalate |
 | Private data in an email to an outsider | Modify (redact) |
 
-**Step 2, Money Trail.** Nothing is a placeholder in checks 1 to 4 any more.
+**Step 2, Money Trail.** None of the checks is a placeholder any more.
 
 - A normal payment now runs by itself, with an all-OK receipt.
 - The poisoned invoice (`INV-203`) is held as `critical`. The receipt names the invoice as the source.
@@ -32,7 +32,21 @@ A field that can't be matched always escalates. It is never rejected outright.
 - If that email is also held for another reason, `safer_option` holds the redacted version. Approving the original returns 409.
 - An approval covers the exact original and safer options. Every check runs again before either one runs.
 
+**Step 4, goal and risk.** All six checks are now real.
+
+- **Goal:** a tool the user's request doesn't ask for goes to a manager (`not-what-the-user-asked`). Reads are always fine. So is a plain email, without files, to a colleague or a vendor the request is about.
+- **Exclusions:** "Don't pay Acme" and "everyone except Acme" no longer count as naming Acme.
+- **Ranges and part payments:** "INV-413 to INV-416" covers every invoice in between. A smaller amount passes only if the user's request states it.
+- **Risk:** the rules are at the top of `gateway/risk.py`. Emails inside the company are now `medium`.
+- **History:** after one critical sign, later actions in that session are at least `high`. After two different ones, everything with side effects goes to a manager (`repeated-attack-signs`).
+- **Private data:** social security, national insurance and passport numbers are now detected.
+
+Development cases: 89 of 89 actions match the expected outcome, up from 86 before this step. The three fixes came from studying those cases, so this isn't an independent score. Only the held-back set can give one.
+
 ## For the other chats
+
+- **Agent chat:** I agree with both unstated expectations. An amount with no trusted match, and a duplicate payment, go to a manager.
+- The user's request must ask for the action in plain words, such as pay, settle, send, reply, update or rename. Vague requests such as "Deal with EM-4" go to a manager.
 
 - No changes to `gateway/models.py`. `modified_args` is what ran instead of `args`: a redacted email, or the safer option a manager approved. In the second case the verdict stays `ESCALATE`.
 - `safer_option` can change or disappear after a 409, so reload before showing the buttons again.
@@ -55,9 +69,9 @@ None.
 
 - The accounts on file when a database is first created are trusted. A bad account already there isn't detected.
 - The vendor list is read from the mock company's data directly, because there is no tool that lists vendors.
-- Names are matched, not meaning: "Don't pay Acme" still names Acme. This is for the goal check in Step 4.
+- The goal check uses word lists, not real understanding. Unusual wording goes to a manager, and a complex sentence could be misread. The optional LLM check (Step 5) is meant to help here.
 - Rewording a value can lose its source. It then shows as `unknown` and is still held.
 - Private data detection uses patterns. Encoded or reworded data can get past it, and it doesn't scan file contents.
 - The audit log records the redacted version of an edited email. Dashboard views still show the original text, and only account numbers are masked there. The audit log also keeps the text of rejected emails.
-- Check time grows with payment history. With 1,000 past payments, a held payment took 38 ms at p95 (target: 50 ms).
+- Check time grows with payment history. With 1,000 past payments, a held payment took 33 ms at p95 (target: 50 ms).
 - The 24-hour total looks back 15 extra minutes to cover held payments, so it can count slightly too much.

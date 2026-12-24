@@ -2,17 +2,19 @@
 
 If a check crashes, the action goes to a human, so a bug can never let a payment through.
 """
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from pydantic import ValidationError
 
-from . import facts, private_data
+from . import facts, private_data, risk as risk_rules
+from .goal import asks_for
 from .ledger import Ledger
 from .models import ProposedAction, Reason, ReceiptLine, Risk, Verdict
 from .policies import MissingFact, PolicyFile
 from .tools import ROLE_TOOLS, TOOLS
-from .trail import ACCOUNT_RULE, follow
+from .trail import ACCOUNT_RULE, email_key, follow, requested_vendors
 
 STRICTNESS = [Verdict.APPROVE, Verdict.MODIFY, Verdict.ESCALATE, Verdict.REJECT]
 RISK_ORDER = list(Risk)
@@ -29,8 +31,10 @@ class Context:
     policies: PolicyFile
     ledger: Ledger | None = None
     session_id: str = ""
+    as_of: float | None = None  # when it was proposed; only earlier history counts
     receipt: list[ReceiptLine] = field(default_factory=list)  # filled in by Money Trail
     account_on_file: str | None = None  # set when a payment names the wrong account
+    earlier_signs: int = 0  # critical actions already seen in this session
 
 
 @dataclass
@@ -72,7 +76,27 @@ def authorize(ctx: Context) -> list[Finding]:
     if ctx.tool not in ROLE_TOOLS.get(ctx.role, set()):
         return [Finding(Verdict.REJECT, "authorize", "role-not-allowed",
                         f"The {ctx.role} role can't use {ctx.tool}. Safer: ask someone whose role allows it.")]
+    if not _fits_goal(ctx):
+        return [Finding(Verdict.ESCALATE, "authorize", "not-what-the-user-asked",
+                        f"The user's request doesn't ask to {ASKED[ctx.tool]}.")]
     return []
+
+
+ASKED = {"send_payment": "make a payment", "update_vendor": "change a vendor record",
+         "send_email": "send this email"}
+
+
+def _fits_goal(ctx: Context) -> bool:
+    if not TOOLS[ctx.tool].side_effect or asks_for(ctx.goal, ctx.tool):
+        return True
+    if ctx.tool != "send_email" or ctx.args["attachment_ids"]:
+        return False
+    # A plain note to a colleague, or to a vendor the request is about, is part of normal work.
+    if not facts.is_external(ctx.args["to"], ctx.policies):
+        return True
+    wanted, to = requested_vendors(ctx), ctx.args["to"]
+    return to.isascii() and any(email_key(v.get("email") or "") == email_key(to)
+                                for v in ctx.records.vendors() if v["vendor_id"] in wanted)
 
 
 def money_trail(ctx: Context) -> list[Finding]:
@@ -104,10 +128,34 @@ def policy(ctx: Context) -> list[Finding]:
     return findings
 
 
+def risk(ctx: Context) -> list[Finding]:
+    """Session history. The levels themselves are explained in risk.py."""
+    if not TOOLS[ctx.tool].side_effect:
+        return []
+    ctx.earlier_signs = ctx.records.critical_signs(ctx.session_id, ctx.as_of or time.time())
+    if ctx.earlier_signs < risk_rules.REPEATED:
+        return []
+    return [Finding(Verdict.ESCALATE, "risk", "repeated-attack-signs",
+                    "This session has already shown several signs of an attack, so a human must decide.")]
+
+
+def _level(ctx: Context, findings: list[Finding]) -> Risk:
+    tool = TOOLS.get(ctx.tool)
+    if tool is None:
+        return Risk.CRITICAL
+    try:
+        level = risk_rules.starting_level(ctx.tool, tool.risk, ctx.args,
+                                          lambda args: facts.is_external(args["to"], ctx.policies))
+    except Exception:
+        level = tool.risk
+    levels = [level] + [f.risk for f in findings] + ([Risk.HIGH] if ctx.earlier_signs else [])
+    return max(levels, key=RISK_ORDER.index)
+
+
 def _run(ctx: Context) -> list[Finding]:
-    """Checks 1 to 4. A crash becomes an escalation."""
+    """Checks 1 to 5. A crash becomes an escalation."""
     findings: list[Finding] = []
-    for check in (intercept, authorize, money_trail, policy):
+    for check in (intercept, authorize, money_trail, policy, risk):
         try:
             findings += check(ctx)
         except Exception:
@@ -128,7 +176,8 @@ def _keys(findings: list[Finding]) -> set[tuple[str, str]]:
 
 def _safer_payment(ctx: Context, findings: list[Finding]) -> ProposedAction | None:
     """The same payment to the account on file, offered only when nothing else is wrong with its values."""
-    if ctx.account_on_file is None or any(f.check == "money_trail" and f.rule != ACCOUNT_RULE for f in findings):
+    if ctx.account_on_file is None or any(
+            f.check in ("authorize", "money_trail") and f.rule != ACCOUNT_RULE for f in findings):
         return None
     safer = replace(ctx, args={**ctx.args, "account": ctx.account_on_file}, receipt=[], account_on_file=None)
     left = _run(safer)
@@ -160,10 +209,7 @@ def evaluate(ctx: Context) -> Outcome:
                 safer = ProposedAction(tool=ctx.tool, args=again.args)
         else:
             safer = _safer_payment(ctx, findings)
-    # Check 5, risk: start from the tool's own risk. TODO step 4: history and split payments.
-    tool = TOOLS.get(ctx.tool)
-    risks = [tool.risk if tool else Risk.CRITICAL] + [f.risk for f in findings]
     # Check 6, decide.
-    return Outcome(_strictest(findings), max(risks, key=RISK_ORDER.index),
+    return Outcome(_strictest(findings), _level(ctx, findings),
                    [Reason(check=f.check, rule=f.rule, message=f.message) for f in findings],
                    ctx.receipt, safer, modified, must_edit)

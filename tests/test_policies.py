@@ -152,7 +152,7 @@ def test_missing_facts_escalate(check, monkeypatch, tool, args):
     assert found and all(f.verdict is Verdict.ESCALATE for f in found.values())
 
 
-@pytest.mark.parametrize("name", ["intercept", "authorize", "money_trail", "policy"])
+@pytest.mark.parametrize("name", ["intercept", "authorize", "money_trail", "policy", "risk"])
 def test_a_crash_in_any_check_holds_the_action(world, monkeypatch, name):
     def broken(ctx):
         raise RuntimeError

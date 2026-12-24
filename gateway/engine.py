@@ -60,9 +60,9 @@ class Engine:
         with self.lock:
             return self.store.one("SELECT * FROM sessions WHERE token_hash=?", digest(token))
 
-    def _context(self, session, session_id: str, tool: str, args: dict) -> Context:
+    def _context(self, session, session_id: str, tool: str, args: dict, as_of: float | None = None) -> Context:
         return Context(session["user_id"], session["role"], session["goal"], tool, args,
-                       self.records, self.policies, self.ledger, session_id)
+                       self.records, self.policies, self.ledger, session_id, as_of)
 
     # Actions
     def propose(self, session, request: ActionRequest) -> Decision:
@@ -227,7 +227,8 @@ class Engine:
 
     def _recheck(self, action, decision: Decision, option: str) -> None:
         """Run every check again, on both options, and stop if anything new came up while waiting."""
-        outcome = evaluate(self._context(action, action["session_id"], action["tool"], json.loads(action["args"])))
+        outcome = evaluate(self._context(action, action["session_id"], action["tool"], json.loads(action["args"]),
+                                         action["created_at"]))
 
         def problems(reasons, receipt) -> set:
             return {(r.check, r.rule) for r in reasons} | {(l.field, l.result) for l in receipt if l.result != "OK"}

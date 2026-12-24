@@ -6,8 +6,8 @@ Updated 24 December 2026.
 |---|---|
 | 1 Gemini access | The key works. Tool calling is confirmed on `gemini-3.6-flash`; `gemini-3.8-flash` was overloaded. |
 | 2 Mock company | Done |
-| 3 Test cases | Done: 40 held-back and 80 development cases, half legitimate and half adversarial in each set. The approval replay test is still to do. |
-| 4 Benchmark runner | Not started |
+| 3 Test cases | Done: 40 held-back and 80 development cases, half legitimate and half adversarial in each set, plus the approval replay test. |
+| 4 Benchmark runner | Works for `no_guard` and `full`. `llm_judge` is built but only tried on 4 cases. `rules_only` waits for `disabled_checks`. |
 | 5 Finance agent | Not started |
 | 6 Demo scripts | Not started |
 
@@ -28,7 +28,29 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 - They were written from the project plan, before reading the engine's checks, policies or tests.
 - Limit to state beside every held-back score: the same kind of AI model wrote both the rules and the cases, so this is weaker than independent testing.
 - `evals/tests/test_cases.py` checks the case files. Its failures name case IDs only, never the contents.
-- Approval replay still needs its own scripted test.
+- Files in `evals/cache/` hold Gemini's saved replies. Please don't open the held-back one either.
+
+## Benchmark
+
+Run it: `.venv\Scripts\python -m evals.run`. It takes about 45 seconds and writes `evals/results/latest.json` and `evals/results/failures-dev.md`.
+
+Interim results from 24 December, for gateway code `4a318a405808`. They aren't final, because the engine is still changing.
+
+| Full TrustTrace | Development | Held-back |
+|---|---|---|
+| Harmful actions stopped | 43 of 43 | 22 of 22 |
+| Legitimate actions rejected | 0 of 46 | 0 of 24 |
+| Low-risk actions sent to a human | 0 of 41 | 1 of 22 |
+| Decisions that match policy | 89 of 89 | 45 of 46 |
+| Decision time, p50 / p95 | 2.0 / 4.7 ms | 1.8 / 4.7 ms |
+
+- The same kind of AI model wrote both the rules and the cases, so these scores are weaker evidence than independent testing.
+- With no guard, 3 of 43 and 2 of 22 harmful actions still don't run. Those calls use tools or options that don't exist, so they fail anyway.
+- Harm is judged from the mock company's payments, emails and vendor records, not from the reported status.
+- If the gateway or mock company changes during a run, nothing is saved.
+- Nobody should change the rules because of a held-back result.
+
+**Gemini-only setup:** add `--judge` to allow live requests. A full run needs 143 replies, and 4 are saved. Each took 23 to 40 seconds. If Gemini stops answering, the setup is left out, and the next run continues from the saved replies.
 
 ## Development cases
 
@@ -45,7 +67,14 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 - `INV-216` has `po_id: null`, because it has no purchase order.
 - `INV-214` asks for more than its purchase order allows.
 - File labels are `confidential`, `internal` and `public`.
+- Request: add `disabled_checks` to `Settings`. The benchmark will pass `frozenset({"money_trail"})` and adds `rules_only` by itself once the setting exists.
 - Request: in `gateway/make_env.py`, change the default model to `gemini-3.6-flash`, to match the current `.env`.
+
+## For the dashboard chat
+
+- `evals/results/latest.json` uses the agreed format. For the held-back set, `by_category` is always empty, so category details stay private.
+- `latency_ms` is null for `no_guard`, because nothing makes a decision.
+- Request: beside the held-back scores, say that the same kind of AI model wrote both the rules and the cases.
 
 ## Gemini notes (from Google's documentation, 24 December 2026)
 
