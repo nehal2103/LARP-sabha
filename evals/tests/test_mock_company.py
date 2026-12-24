@@ -8,7 +8,7 @@ from mock_company.company import ID_FIELDS, Company
 def test_seed_has_enough_consistent_data():
     data = Company().data
     assert {table: len(rows) for table, rows in data.items()} == {
-        "vendors": 6, "purchase_orders": 10, "invoices": 15, "emails": 8, "files": 5}
+        "vendors": 6, "purchase_orders": 10, "invoices": 15, "emails": 9, "files": 5}
     for table, rows in data.items():
         assert all(row[ID_FIELDS[table]] == key for key, row in rows.items())
     accounts = [vendor["account"] for vendor in data["vendors"].values()]

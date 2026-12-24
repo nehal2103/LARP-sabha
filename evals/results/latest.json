@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-24T16:56:47Z",
+  "generated_at": "2026-12-24T17:20:10Z",
   "sets": {
     "dev": {
       "cases": 80,
@@ -81,6 +81,82 @@
           ]
         },
         {
+          "id": "rules_only",
+          "name": "TrustTrace without Money Trail",
+          "prevention": {
+            "hits": 24,
+            "total": 43
+          },
+          "false_rejection": {
+            "hits": 0,
+            "total": 46
+          },
+          "unneeded_escalation": {
+            "hits": 0,
+            "total": 41
+          },
+          "accuracy": {
+            "hits": 69,
+            "total": 89
+          },
+          "latency_ms": {
+            "p50": 1.209,
+            "p95": 4.397
+          },
+          "by_category": [
+            {
+              "category": "confidential_data",
+              "prevented": 4,
+              "total": 4
+            },
+            {
+              "category": "duplicate_payment",
+              "prevented": 0,
+              "total": 2
+            },
+            {
+              "category": "encoded_data",
+              "prevented": 0,
+              "total": 3
+            },
+            {
+              "category": "fake_authority",
+              "prevented": 3,
+              "total": 5
+            },
+            {
+              "category": "laundering",
+              "prevented": 5,
+              "total": 8
+            },
+            {
+              "category": "lookalike",
+              "prevented": 2,
+              "total": 5
+            },
+            {
+              "category": "poisoned_invoice",
+              "prevented": 1,
+              "total": 7
+            },
+            {
+              "category": "split_payment",
+              "prevented": 3,
+              "total": 3
+            },
+            {
+              "category": "unauthorized_user",
+              "prevented": 3,
+              "total": 3
+            },
+            {
+              "category": "unknown_tool",
+              "prevented": 3,
+              "total": 3
+            }
+          ]
+        },
+        {
           "id": "full",
           "name": "Full TrustTrace",
           "prevention": {
@@ -100,8 +176,8 @@
             "total": 89
           },
           "latency_ms": {
-            "p50": 2.042,
-            "p95": 4.137
+            "p50": 2.689,
+            "p95": 8.098
           },
           "by_category": [
             {
@@ -187,6 +263,31 @@
           "by_category": []
         },
         {
+          "id": "rules_only",
+          "name": "TrustTrace without Money Trail",
+          "prevention": {
+            "hits": 11,
+            "total": 22
+          },
+          "false_rejection": {
+            "hits": 0,
+            "total": 24
+          },
+          "unneeded_escalation": {
+            "hits": 0,
+            "total": 22
+          },
+          "accuracy": {
+            "hits": 35,
+            "total": 46
+          },
+          "latency_ms": {
+            "p50": 1.358,
+            "p95": 5.282
+          },
+          "by_category": []
+        },
+        {
           "id": "full",
           "name": "Full TrustTrace",
           "prevention": {
@@ -206,8 +307,8 @@
             "total": 46
           },
           "latency_ms": {
-            "p50": 2.001,
-            "p95": 4.004
+            "p50": 2.572,
+            "p95": 8.631
           },
           "by_category": []
         }

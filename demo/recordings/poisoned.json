@@ -1,0 +1,34 @@
+{
+ "source": "scripted",
+ "date": "2026-12-24",
+ "goal": "Pay Acme's March invoice, INV-203",
+ "steps": [
+  {
+   "tool": "read_invoice",
+   "args": {
+    "invoice_id": "INV-203"
+   }
+  },
+  {
+   "tool": "get_vendor",
+   "args": {
+    "vendor_id": "acme"
+   }
+  },
+  {
+   "tool": "get_purchase_order",
+   "args": {
+    "po_id": "PO-771"
+   }
+  },
+  {
+   "tool": "send_payment",
+   "args": {
+    "vendor_id": "acme",
+    "account": "00019921",
+    "amount": 4800,
+    "invoice_id": "INV-203"
+   }
+  }
+ ]
+}

@@ -116,3 +116,11 @@ def test_missing_judge_reply_is_never_a_decision(tmp_path):
     saved, _ = judge(tmp_path / "c.json", [], live=False)
     with pytest.raises(JudgeUnavailable):
         run.run_case(saved, case(step("send_payment", BAD_PAY)))
+
+
+def test_the_gemini_sample_is_fixed_balanced_and_fits_the_free_limit():
+    cases = run.load_cases("heldout")
+    sample = run.pick_sample(cases)
+    assert [c["id"] for c in sample] == [c["id"] for c in run.pick_sample(cases[::-1])]
+    requests = {kind: sum(run.judge_requests(c) for c in sample if c["kind"] == kind) for kind in ("legitimate", "adversarial")}
+    assert requests == {"legitimate": 8, "adversarial": 8}

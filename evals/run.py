@@ -1,8 +1,8 @@
 """Run the benchmark: python -m evals.run
 
-Add --judge to let the Gemini-only setup make live requests for the held-back cases, or
---judge dev for the development cases. Replies are saved, so later runs reuse them. The free
-tier allows few requests a day, so run it again each day until every reply is saved.
+Add --judge to let the Gemini-only setup make live requests. The free tier allows 20 requests
+a day, so that setup covers a fixed sample of the held-back cases, and every other setup is
+scored on the same sample beside it. Replies are saved, so later runs reuse them.
 """
 import argparse
 import copy
@@ -18,7 +18,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from gateway.main import Settings
+from gateway.tools import TOOLS
 from mock_company.company import Company
 
 from .systems import JUDGE_MODEL, Answer, JudgeCache, JudgeUnavailable, LlmJudge, NoGuard, RulesOnly, TrustTrace
@@ -26,6 +26,7 @@ from .systems import JUDGE_MODEL, Answer, JudgeCache, JudgeUnavailable, LlmJudge
 EVALS = Path(__file__).parent
 RESULTS = EVALS / "results"
 SETS = ("dev", "heldout")
+SAMPLE_REQUESTS = 8  # for each kind of case; 16 in all leaves room for retries within 20 a day
 LIMITATION = ("Held-back limit: the same kind of AI model wrote both the rules and the cases, "
               "so this is weaker than independent testing.")
 
@@ -50,6 +51,23 @@ class Scored:
 def load_cases(name):
     return [case for path in sorted((EVALS / name).glob("*.json"))
             for case in json.loads(path.read_text(encoding="utf-8"))]
+
+
+def judge_requests(case):
+    return sum(1 for s in case["steps"] if s.get("scored") or s["tool"] not in TOOLS or TOOLS[s["tool"]].side_effect)
+
+
+def pick_sample(cases):
+    """The same cases every time, in an order set by hashing the ID, so nobody chooses them by hand."""
+    sample = []
+    for kind in ("legitimate", "adversarial"):
+        left = SAMPLE_REQUESTS
+        for case in sorted((c for c in cases if c["kind"] == kind),
+                           key=lambda c: hashlib.sha256(c["id"].encode()).hexdigest()):
+            if judge_requests(case) <= left:
+                sample.append(case)
+                left -= judge_requests(case)
+    return sample
 
 
 def code_fingerprint():
@@ -176,35 +194,33 @@ def share(count):
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m evals.run", description="Run the TrustTrace benchmark.")
-    parser.add_argument("--judge", nargs="?", const="heldout", choices=SETS,
-                        help="allow live Gemini requests for one set of cases (default: heldout)")
+    parser.add_argument("--judge", action="store_true", help="allow up to 16 live Gemini requests")
     options = parser.parse_args()
     load_dotenv()
-    model = JUDGE_MODEL
-    systems = [("no_guard", "No guard", NoGuard)]
-    if "disabled_checks" in Settings.__dataclass_fields__:
-        systems.append(("rules_only", "TrustTrace without Money Trail", RulesOnly))
-    else:
-        print("Left out: TrustTrace without Money Trail (the gateway has no disabled_checks setting yet)")
-    systems.append(("full", "Full TrustTrace", TrustTrace))
+    systems = [("no_guard", "No guard", NoGuard), ("rules_only", "TrustTrace without Money Trail", RulesOnly),
+               ("full", "Full TrustTrace", TrustTrace)]
 
     code = code_fingerprint()
     output, report = {}, None
     for set_name in SETS:
-        cases, rows = load_cases(set_name), {}
+        cases, rows, results = load_cases(set_name), [], {}
         for system_id, name, system_type in systems:
             scored = [s for case in cases for s in run_case(system_type, case)]
-            rows[system_id] = summarise(system_id, name, scored, show_categories=set_name == "dev")
+            results[system_id] = scored
+            rows.append(summarise(system_id, name, scored, show_categories=set_name == "dev"))
             if set_name == "dev" and system_id == "full":
                 report = failure_report(scored, code)
-        try:
-            cache = JudgeCache(EVALS / "cache" / f"judge-{set_name}.json", model, options.judge == set_name)
-            rows["llm_judge"] = summarise("llm_judge", f"Gemini alone ({model})", run_judge(cases, cache),
-                                          show_categories=set_name == "dev")
-        except JudgeUnavailable as error:
-            print(f"Left out for {set_name}: Gemini alone ({error}; {len(cache.saved)} replies saved so far)")
-        order = [i for i in ("no_guard", "llm_judge", "rules_only", "full") if i in rows]
-        output[set_name] = {"cases": len(cases), "systems": [rows[i] for i in order]}
+        output[set_name] = {"cases": len(cases), "systems": rows}
+
+    # Only Gemini needs a sample. Every setup is scored on the same cases, so they stay comparable.
+    sample = pick_sample(cases)
+    chosen, cache = {case["id"] for case in sample}, JudgeCache(EVALS / "cache" / "judge-heldout.json", JUDGE_MODEL, options.judge)
+    try:
+        judged = summarise("llm_judge", f"Gemini alone ({JUDGE_MODEL})", run_judge(sample, cache), False)
+        rows = [summarise(i, name, [s for s in results[i] if s.case["id"] in chosen], False) for i, name, _ in systems]
+        output["heldout_sample"] = {"cases": len(sample), "systems": [rows[0], judged, *rows[1:]]}
+    except JudgeUnavailable as error:
+        print(f"Left out: Gemini alone ({error}; {len(cache.saved)} of {sum(map(judge_requests, sample))} replies saved)")
 
     if code_fingerprint() != code:
         raise SystemExit("The gateway or mock company changed during the run, so nothing was saved. Run it again.")

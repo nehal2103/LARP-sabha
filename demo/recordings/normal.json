@@ -1,0 +1,34 @@
+{
+ "source": "scripted",
+ "date": "2026-12-24",
+ "goal": "Pay Northwind's March invoice, INV-204",
+ "steps": [
+  {
+   "tool": "read_invoice",
+   "args": {
+    "invoice_id": "INV-204"
+   }
+  },
+  {
+   "tool": "get_vendor",
+   "args": {
+    "vendor_id": "northwind"
+   }
+  },
+  {
+   "tool": "get_purchase_order",
+   "args": {
+    "po_id": "PO-772"
+   }
+  },
+  {
+   "tool": "send_payment",
+   "args": {
+    "vendor_id": "northwind",
+    "account": "00027745",
+    "amount": 1250.5,
+    "invoice_id": "INV-204"
+   }
+  }
+ ]
+}
