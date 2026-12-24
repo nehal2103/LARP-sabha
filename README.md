@@ -32,7 +32,11 @@ npm --prefix dashboard install
 npm --prefix dashboard run dev
 ```
 
-Open http://127.0.0.1:5173. Add `?sample` to the address to see every screen with made-up data.
+Open http://127.0.0.1:5173 and pick a scene on the Live page. That's the easiest way to demo TrustTrace:
+
+- Each demo starts its own gateway with a throwaway database, so the main gateway isn't touched and doesn't need to be running.
+- The agent's steps are replayed from `demo/recordings`, and each scene says whether they were scripted or recorded from Gemini. TrustTrace decides live.
+- Running a finished scene again starts a clean demo. On the Audit log page, **Secretly edit an entry** shows that tampering is detected.
 
 The dashboard's server adds the manager key to requests, so the key never reaches the browser. It accepts connections only from this computer. Don't expose it to a network, because anyone who can open it can approve actions.
 
@@ -45,15 +49,6 @@ The Benchmark page reads `evals/results/latest.json` and stays empty until the b
 
 ## What works now
 
-| Check | Status |
-|---|---|
-| 1 Intercept | Works |
-| 2 Authorize | Checks roles. Limits and goal matching are still to do. |
-| 3 Money Trail | Placeholder (day 3) |
-| 4 Policy | Placeholder (day 2) |
-| 5 Risk | Uses a fixed risk level per tool |
-| 6 Decide | Works; Modify and safer options come on day 4 |
-
-Until checks 3 and 4 are built, **every payment, vendor change and email waits for a manager**. Approvals and the audit log already work.
+All six checks work: known tool, permission and goal, Money Trail, policy, risk, and the final decision. All four outcomes work too: approve, modify, escalate and reject. An optional Gemini check is off by default. Known gaps are listed in the [engine notes](docs/chats/status-engine.md).
 
 The audit log detects edited or removed entries, except entries cut from the very end. Mock company data resets when the server restarts, but the database doesn't. Run only one server process.

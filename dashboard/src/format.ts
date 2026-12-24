@@ -1,7 +1,7 @@
 import type { Action, Args } from "./api";
 
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 2 });
-export const money = (value: unknown) => (typeof value === "number" ? usd.format(value) : String(value));
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+export const money = (value: unknown) => (typeof value === "number" ? usd.format(value).replace(/\.00$/, "") : String(value));
 
 export const time = (seconds: number) =>
   new Date(seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -13,6 +13,7 @@ const words = (text: string) => {
 const FIELDS: Record<string, string> = {
   vendor_id: "Vendor", account: "Bank account", invoice_id: "Invoice", po_id: "Purchase order",
   email_id: "Email", file_id: "File", attachment_ids: "Attachments", to: "Recipient",
+  "changes.account": "New bank account", "changes.name": "New name",
 };
 export const label = (key: string) => FIELDS[key] ?? words(key);
 

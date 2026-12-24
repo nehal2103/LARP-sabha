@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { sample } from "./sample";
 
 export type Verdict = "APPROVE" | "MODIFY" | "ESCALATE" | "REJECT";
 export type Status = "executing" | "executed" | "pending_approval" | "rejected" | "expired" | "failed";
@@ -57,10 +56,19 @@ export interface System {
 }
 export interface Benchmark {
   generated_at: string;
-  sets: Partial<Record<"dev" | "heldout", { cases: number; systems: System[] }>>;
+  sets: Partial<Record<"dev" | "heldout" | "heldout_sample", { cases: number; systems: System[] }>>;
 }
 
-export const isSample = new URLSearchParams(location.search).has("sample");
+export interface DemoState {
+  active: boolean;
+  busy: boolean;
+  running: string | null;
+  done: string[];
+  outcome: string[];
+  error: string;
+  tampered: boolean;
+  recorded: Record<string, string>;
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -69,10 +77,6 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (isSample) {
-    if (init.method) throw new ApiError(409, "This is sample data, so nothing was sent.");
-    return sample[path.split("?")[0]] as T;
-  }
   const response = await fetch(path, {
     ...init,
     cache: "no-store",
@@ -88,6 +92,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const decide = (id: string, decision: "approve" | "reject", option: "original" | "safer") =>
   request<Action>(`/v1/approvals/${id}`, { method: "POST", body: JSON.stringify({ decision, option }) });
+
+export const demo = (command: string) => request<DemoState>(`/demo/${command}`, { method: "POST" });
 
 /** Loads a path again and again. Keeps the last good data if a request fails. */
 export function usePoll<T>(path: string, every: number) {
