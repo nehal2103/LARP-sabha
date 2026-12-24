@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from decimal import Decimal
 from typing import Any
 
 SCHEMA = """
@@ -56,6 +57,14 @@ class Store:
     def run(self, sql: str, *params) -> int:
         with self.db:
             return self.db.execute(sql, params).rowcount
+
+    def paid_to_vendor(self, vendor_id: str, seconds: float) -> Decimal:
+        """Total of recent payments that ran, or may have run if the server stopped midway."""
+        rows = self.all("SELECT args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
+                        "AND created_at>?", time.time() - seconds)
+        payments = [json.loads(r["args"]) for r in rows]
+        return sum((Decimal(str(p["amount"])) for p in payments
+                    if p["vendor_id"].strip().lower() == vendor_id.strip().lower()), Decimal(0))
 
     def audit(self, event: str, data: dict) -> None:
         last = self.one("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")

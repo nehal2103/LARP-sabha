@@ -1,0 +1,97 @@
+"""Facts that policies can test. The gateway works them out from its own records.
+
+A fact that can't be worked out is left out, and the policy check then escalates.
+"""
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Callable
+
+from . import private_data
+
+DAY = 86400
+
+
+class Records:
+    """Read-only lookups the checks need. Nothing here comes from the agent."""
+
+    def __init__(self, store, company, approval_seconds: int):
+        self._store, self._company, self._approval_seconds = store, company, approval_seconds
+
+    def file_label(self, file_id: str) -> str:
+        return self._company.read_file(file_id)["label"].strip().lower()
+
+    def paid_to_vendor_24h(self, vendor_id: str) -> Decimal:
+        # Actions store when they were proposed. A held one can run later, so look back
+        # by the approval time as well. This can count slightly too much, never too little.
+        return self._store.paid_to_vendor(vendor_id, DAY + self._approval_seconds)
+
+
+@dataclass(frozen=True)
+class Fact:
+    kind: str  # "number", "text" or "flag"
+    compute: Callable[[dict, Records, Any], Any]
+
+
+def _total(args, records, config):
+    return records.paid_to_vendor_24h(args["vendor_id"]) + Decimal(str(args["amount"]))
+
+
+def _external(args, records, config):
+    domain = args["to"].rsplit("@", 1)[1]
+    # Only plain ASCII can be internal, because look-alike letters can turn into real ones.
+    return not (domain.isascii() and domain.lower() in config.internal_domains)
+
+
+def _attachment_in(group: str):
+    """Build a fact: does any attachment have a label from this config group?"""
+    def compute(args, records, config):
+        wanted = getattr(config, group)
+        recognised = config.confidential_labels + config.internal_labels + config.open_labels
+        problem = None
+        for file_id in args["attachment_ids"]:
+            try:
+                label = records.file_label(file_id)
+            except Exception as error:
+                problem = error
+                continue
+            if label in wanted:
+                return True
+            if label not in recognised:
+                problem = ValueError("unrecognised label")
+        if problem:
+            raise problem
+        return False
+    return compute
+
+
+def _private(args, records, config):
+    return any(private_data.find(private_data.normalize(args[f])) for f in ("subject", "body"))
+
+
+FACTS: dict[str, dict[str, Fact]] = {
+    "send_payment": {
+        "vendor_id": Fact("text", lambda args, *_: args["vendor_id"]),
+        "amount": Fact("number", lambda args, *_: Decimal(str(args["amount"]))),
+        "vendor_total_24h": Fact("number", _total),
+    },
+    "update_vendor": {
+        "vendor_id": Fact("text", lambda args, *_: args["vendor_id"]),
+        "account_changed": Fact("flag", lambda args, *_: "account" in args["changes"]),
+    },
+    "send_email": {
+        "recipient_external": Fact("flag", _external),
+        "attachment_confidential": Fact("flag", _attachment_in("confidential_labels")),
+        "attachment_internal": Fact("flag", _attachment_in("internal_labels")),
+        "body_has_private_data": Fact("flag", _private),  # covers the subject too
+    },
+}
+
+
+def compute(tool: str, args: dict, records: Records, config) -> dict[str, Any]:
+    facts = {}
+    for name, fact in FACTS.get(tool, {}).items():
+        try:
+            facts[name] = fact.compute(args, records, config)
+        except Exception:
+            pass  # left out on purpose; a policy that needs it will escalate
+    return facts

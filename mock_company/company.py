@@ -1,13 +1,27 @@
 """Fake company systems. No real money, email or data is involved."""
+import copy
 import json
 from pathlib import Path
 
 SEED = Path(__file__).with_name("seed.json")
+ID_FIELDS = {"vendors": "vendor_id", "purchase_orders": "po_id", "invoices": "invoice_id",
+             "emails": "email_id", "files": "file_id"}
 
 
 class Company:
-    def __init__(self):
+    def __init__(self, seed_changes: dict | None = None):
+        """seed_changes adds or edits records for this instance only, for example
+        {"invoices": {"INV-202": {"amount": 10}}}. Use None to remove a record."""
         self.data = json.loads(SEED.read_text(encoding="utf-8"))
+        for table, records in (seed_changes or {}).items():
+            if table not in self.data:
+                raise ValueError(f"Unknown seed table: {table}")
+            for key, fields in records.items():
+                if fields is None:
+                    del self.data[table][key]
+                else:
+                    record = self.data[table].setdefault(key, {ID_FIELDS[table]: key})
+                    record.update(copy.deepcopy(fields))
         self.payments: list[dict] = []
         self.sent_emails: list[dict] = []
 

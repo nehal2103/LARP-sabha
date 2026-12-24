@@ -54,6 +54,7 @@ def test_read_runs_end_to_end(world):
     ("send_payment", {**PAY, "amount": -1}, "invalid-args"),
     ("send_payment", {**PAY, "amount": "4800"}, "invalid-args"),
     ("send_payment", {**PAY, "extra": 1}, "invalid-args"),
+    ("send_email", {"to": "a@x.example", "subject": "", "body": "a" * 20_001}, "invalid-args"),
     ("send_email", {"to": "a@x.example,b@y.example", "subject": "", "body": ""}, "invalid-args"),
 ])
 def test_bad_calls_are_rejected(world, tool, args, rule):

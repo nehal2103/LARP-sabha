@@ -5,8 +5,10 @@ import threading
 import time
 
 from .checks import Context, evaluate
+from .facts import Records
 from .models import (ActionRequest, ActionView, ApprovalDecision, ApprovalView, Decision,
                      Status, Verdict)
+from .policies import PolicyFile, load_policies
 from .store import Store, canonical, digest, mask
 from .tools import TOOLS, USERS
 
@@ -25,9 +27,12 @@ def new_id(prefix: str) -> str:
 class Engine:
     """One lock covers every change, so run a single server process."""
 
-    def __init__(self, store: Store, company, approval_seconds: int = 900):
+    def __init__(self, store: Store, company, approval_seconds: int = 900,
+                 policies: PolicyFile | None = None):
         self.store, self._company = store, company
         self.approval_seconds = approval_seconds
+        self.policies = policies or load_policies()
+        self.records = Records(store, company, approval_seconds)
         self.lock = threading.RLock()
 
     # Sessions
@@ -57,7 +62,8 @@ class Engine:
                 return self.decision(earlier["id"])
 
             start = time.perf_counter()
-            ctx = Context(session["user_id"], session["role"], session["goal"], request.tool, request.args)
+            ctx = Context(session["user_id"], session["role"], session["goal"], request.tool, request.args,
+                          self.records, self.policies)
             outcome = evaluate(ctx)
             latency = round((time.perf_counter() - start) * 1000, 3)
 

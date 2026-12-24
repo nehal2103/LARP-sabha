@@ -1,14 +1,16 @@
 """The six checks. Each one returns findings; the strictest verdict wins.
 
-Checks 3 and 4 are placeholders. Until they are built, every action with side
-effects goes to a human, so an unfinished check can never let a payment through.
+Check 3 is a placeholder. Until it is built, every action with side effects goes
+to a human, so an unfinished check can never let a payment through.
 """
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
 
+from . import facts, private_data
 from .models import ProposedAction, Reason, ReceiptLine, Risk, Verdict
+from .policies import MissingFact, PolicyFile
 from .tools import ROLE_TOOLS, TOOLS
 
 STRICTNESS = [Verdict.APPROVE, Verdict.MODIFY, Verdict.ESCALATE, Verdict.REJECT]
@@ -22,6 +24,8 @@ class Context:
     goal: str
     tool: str
     args: dict[str, Any]
+    records: facts.Records
+    policies: PolicyFile
 
 
 @dataclass
@@ -31,6 +35,7 @@ class Finding:
     rule: str
     message: str
     risk: Risk = Risk.HIGH
+    modified_args: dict[str, Any] | None = None  # the safe edit, for MODIFY
 
 
 @dataclass
@@ -75,7 +80,23 @@ def money_trail(ctx: Context) -> list[Finding]:
 
 
 def policy(ctx: Context) -> list[Finding]:
-    return _not_built(ctx, "policy", "policy")  # TODO day 2
+    known = facts.compute(ctx.tool, ctx.args, ctx.records, ctx.policies)
+    findings = []
+    for rule in ctx.policies.policies:
+        if rule.tool != ctx.tool:
+            continue
+        try:
+            if not rule.matches(known):
+                continue
+        except MissingFact:
+            findings.append(Finding(Verdict.ESCALATE, "policy", rule.id,
+                                    "Some information this rule needs is missing, so a human must decide."))
+            continue
+        edited = None
+        if rule.edit == "redact":
+            edited = {**ctx.args, **{f: private_data.redact(ctx.args[f]) for f in ("subject", "body")}}
+        findings.append(Finding(Verdict[rule.then.upper()], "policy", rule.id, rule.message, rule.risk, edited))
+    return findings
 
 
 def evaluate(ctx: Context) -> Outcome:

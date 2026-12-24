@@ -57,8 +57,8 @@ class UpdateVendor(Args):
 
 class SendEmail(Args):
     to: str = Field(pattern=r"^[^@\s,;]+@[^@\s,;]+$")  # exactly one recipient
-    subject: str
-    body: str
+    subject: str = Field(max_length=500)
+    body: str = Field(max_length=20_000)  # keeps the private data scan fast
     attachment_ids: list[str] = []
 
 
