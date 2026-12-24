@@ -2,7 +2,9 @@
 
 Start with the diagram: [architecture.html](architecture.html) (open it in a browser) or [architecture.png](architecture.png).
 
-*TrustTrace is a working name. The plan assumes about one week, three people, Python + React, and OpenAI or Gemini.*
+*TrustTrace is a working name. We're using Python + React and Gemini. The deadline is about 31 December 2026; confirm the exact time.*
+
+**Team:** A is **Shive** (safety engine), B is **Neha** (agent and testing), C is **Mohamed** (dashboard and pitch).
 
 ## The idea
 
@@ -64,8 +66,9 @@ Everyone builds against these shapes. C can use fake responses until the engine 
 
 | Endpoint | Caller | Purpose |
 |---|---|---|
-| `POST /v1/sessions` | Finance app | Register user, role and goal; returns an agent token |
+| `POST /v1/sessions` | Finance app | Register user and goal; the gateway looks up the role and returns an agent token |
 | `POST /v1/actions` | Agent | Propose an action; runs it if approved |
+| `GET /v1/actions` | Dashboard | List recent actions for the live feed |
 | `GET /v1/actions/{id}` | Agent, dashboard | Check status or result |
 | `GET /v1/approvals` | Dashboard | List pending approvals |
 | `POST /v1/approvals/{id}` | Dashboard (manager) | Approve or reject the original or the safer option |
@@ -102,13 +105,16 @@ The session comes from the agent token. Treat `agent_reason` as untrusted: show 
   "modified_args": null,
   "safer_option": {"tool": "send_payment", "args": {"vendor_id": "acme", "account": "00013310", "amount": 4800, "invoice_id": "INV-203"}},
   "approval_id": "apr_12",
-  "latency_ms": null
+  "latency_ms": 1.2,
+  "result": null
 }
 ```
 
 - `verdict`: `APPROVE`, `MODIFY`, `ESCALATE`, `REJECT`
-- `status`: `executed`, `pending_approval`, `rejected`, `expired`, `failed`
-- Mask account numbers in receipts and logs.
+- `status`: `executing`, `executed`, `pending_approval`, `rejected`, `expired`, `failed`
+- `result` holds the tool's output once the action runs.
+- Reusing a `call_id` for the same action returns the first decision, so a retry can't pay twice.
+- Mask account numbers in receipts, dashboard views and logs. The agent sees `args` and `result` unmasked.
 
 **Source record**
 
@@ -176,15 +182,30 @@ Don't run conditions with Python's `eval`. Use a small set of supported fields a
 
 ```
 gateway/     engine, checks, ledger, policies, executor, audit   (A)
-agent/       finance agent, LLM wrapper, mock tools              (B)
+agent/       finance agent, Gemini wrapper                       (B)
+mock_company/  fake bank, vendors, invoices, email               (B)
 evals/       cases, runner, results                              (B)
 dashboard/   React + Vite                                        (C)
 docs/        this plan and the diagram
 ```
 
-Use FastAPI, Pydantic, SQLite and YAML. We don't need Docker, a message queue or a vector database. Keep API keys in `.env`, and add it to `.gitignore` before the first commit.
+Use FastAPI, Pydantic, SQLite and YAML. We don't need Docker, a message queue or a vector database. Keep API keys in `.env`, which `.gitignore` already covers.
+
+The agent must never import `mock_company`. It reaches tools only through the gateway's HTTP API.
+
+### Gemini access
+
+The student Gemini plan covers the Gemini app. **API access is separate**, so don't assume the plan pays for it. On day 1, Neha should:
+
+1. Create an API key in Google AI Studio and make one test call that uses a tool.
+2. Check the free tier's current limits, and whether the student plan includes any API credit ([Google's page](https://aistudio.google.com/docs/google-ai-plans)).
+3. Record the agent's proposals so benchmark reruns don't use up the limit.
+
+Send only fake data to Gemini.
 
 ## Schedule
+
+Day 1 is 24 December and day 7 is 30 December.
 
 | Day | A: Safety engine | B: Agent and evaluation | C: Product and pitch | Done when |
 |---|---|---|---|---|
@@ -235,9 +256,10 @@ Compare four setups: no guard, LLM judge only, rules without Money Trail, and fu
 
 ## Decide together first
 
-- [ ] Who takes A, B and C
-- [ ] OpenAI or Gemini
-- [ ] Final project name
+- [x] Roles: Shive (A), Neha (B), Mohamed (C)
+- [x] Gemini
+- [x] Keep the name TrustTrace for now
+- [ ] Confirm that Gemini API access works
 - [ ] Ask the organizers for the exact deadline, demo length, judging weights and rules on pre-built code
 
 ## Sources

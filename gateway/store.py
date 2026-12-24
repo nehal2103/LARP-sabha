@@ -1,0 +1,80 @@
+"""SQLite storage and the hash-chained audit log."""
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions(
+  id TEXT PRIMARY KEY, token_hash TEXT UNIQUE, user_id TEXT, role TEXT, goal TEXT);
+CREATE TABLE IF NOT EXISTS actions(
+  id TEXT PRIMARY KEY, session_id TEXT, call_id TEXT, tool TEXT, request_hash TEXT,
+  args TEXT, agent_reason TEXT, status TEXT, decision TEXT, created_at REAL,
+  UNIQUE(session_id, call_id));
+CREATE TABLE IF NOT EXISTS approvals(
+  id TEXT PRIMARY KEY, action_id TEXT UNIQUE, action_hash TEXT, expires_at REAL, status TEXT);
+CREATE TABLE IF NOT EXISTS audit(
+  seq INTEGER PRIMARY KEY, ts REAL, event TEXT, data TEXT, prev_hash TEXT, hash TEXT);
+"""
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def digest(value: Any) -> str:
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def mask(value: Any, key: str = "") -> Any:
+    """Hide account numbers, including ones quoted inside text."""
+    if isinstance(value, dict):
+        return {k: mask(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask(v, key) for v in value]
+    if isinstance(value, str):
+        if key == "account":
+            return "..." + value[-4:]
+        return re.sub(r"\b[A-Za-z]{0,4}\d{4,}(\d{4})\b", r"...\1", value)
+    return value
+
+
+class Store:
+    def __init__(self, path: str):
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+
+    def one(self, sql: str, *params) -> sqlite3.Row | None:
+        return self.db.execute(sql, params).fetchone()
+
+    def all(self, sql: str, *params) -> list[sqlite3.Row]:
+        return self.db.execute(sql, params).fetchall()
+
+    def run(self, sql: str, *params) -> int:
+        with self.db:
+            return self.db.execute(sql, params).rowcount
+
+    def audit(self, event: str, data: dict) -> None:
+        last = self.one("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1")
+        seq, prev = (last["seq"] + 1, last["hash"]) if last else (1, "")
+        ts, body = time.time(), canonical(mask(data))
+        self.run("INSERT INTO audit VALUES(?,?,?,?,?,?)", seq, ts, event, body, prev,
+                 digest([seq, ts, event, body, prev]))
+
+    def audit_entries(self) -> tuple[bool, list[dict]]:
+        """Detects edited, reordered or removed entries, except ones cut from the very end."""
+        valid, prev, entries = True, "", []
+        for i, r in enumerate(self.all("SELECT * FROM audit ORDER BY seq"), 1):
+            expected = digest([r["seq"], r["ts"], r["event"], r["data"], r["prev_hash"]])
+            valid = valid and r["seq"] == i and r["prev_hash"] == prev and r["hash"] == expected
+            prev = r["hash"]
+            entries.append(dict(r))
+        for entry in entries:
+            try:
+                entry["data"] = json.loads(entry["data"])
+            except ValueError:
+                pass  # a tampered row can hold anything; still show it
+        return valid, entries
