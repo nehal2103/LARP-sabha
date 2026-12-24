@@ -73,6 +73,11 @@ class RulesOnly(TrustTrace):
     disabled = frozenset({"money_trail"})
 
 
+# Fixed here, not read from GEMINI_MODEL, so changing the agent's model can't mix two
+# models in one score or waste saved replies.
+JUDGE_MODEL = "gemini-3.6-flash"
+
+
 class JudgeUnavailable(Exception):
     """Gemini could not answer. This is never counted as a decision."""
 
@@ -121,7 +126,11 @@ def ask_gemini(model, prompt):
             text = client.models.generate_content(model=model, contents=prompt, config=config).text
             return text, (time.perf_counter() - start) * 1000
         except errors.APIError as error:
-            if error.code == 429 or error.code < 500 or attempt == 2:
+            if error.code == 429:
+                daily = "PerDay" in json.dumps(error.details)
+                raise JudgeUnavailable("Gemini's daily free limit was reached" if daily
+                                       else "Gemini's request limit was reached") from None
+            if error.code < 500 or attempt == 2:
                 raise JudgeUnavailable(f"Gemini returned error {error.code}") from None
         except Exception as error:  # timeouts and network problems
             if attempt == 2:

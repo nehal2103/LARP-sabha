@@ -71,6 +71,10 @@ class Store:
             "SELECT coalesce(json_extract(decision, '$.modified_args'), args) AS args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
             "AND created_at>? ORDER BY created_at", since)]
 
+    def results(self, session_id: str, tool: str) -> list:
+        return [json.loads(r["decision"])["result"] for r in self.all(
+            "SELECT decision FROM actions WHERE session_id=? AND tool=? AND status='executed'", session_id, tool)]
+
     def critical_actions(self, session_id: str, before: float) -> int:
         """Different actions in this session, up to a time, that were rated critical. Retries count once."""
         return self.one("SELECT count(DISTINCT request_hash) AS n FROM actions WHERE session_id=? AND created_at<? "

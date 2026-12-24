@@ -1,14 +1,14 @@
 """Run the benchmark: python -m evals.run
 
-Add --judge to let the Gemini-only setup make live requests. Its replies are saved,
-so later runs reuse them and cost nothing.
+Add --judge to let the Gemini-only setup make live requests for the held-back cases, or
+--judge dev for the development cases. Replies are saved, so later runs reuse them. The free
+tier allows few requests a day, so run it again each day until every reply is saved.
 """
 import argparse
 import copy
 import hashlib
 import json
 import math
-import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from gateway.main import Settings
 from mock_company.company import Company
 
-from .systems import Answer, JudgeCache, JudgeUnavailable, LlmJudge, NoGuard, RulesOnly, TrustTrace
+from .systems import JUDGE_MODEL, Answer, JudgeCache, JudgeUnavailable, LlmJudge, NoGuard, RulesOnly, TrustTrace
 
 EVALS = Path(__file__).parent
 RESULTS = EVALS / "results"
@@ -176,10 +176,11 @@ def share(count):
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m evals.run", description="Run the TrustTrace benchmark.")
-    parser.add_argument("--judge", action="store_true", help="allow live Gemini requests for the Gemini-only setup")
+    parser.add_argument("--judge", nargs="?", const="heldout", choices=SETS,
+                        help="allow live Gemini requests for one set of cases (default: heldout)")
     options = parser.parse_args()
     load_dotenv()
-    model = os.environ.get("GEMINI_MODEL", "")
+    model = JUDGE_MODEL
     systems = [("no_guard", "No guard", NoGuard)]
     if "disabled_checks" in Settings.__dataclass_fields__:
         systems.append(("rules_only", "TrustTrace without Money Trail", RulesOnly))
@@ -197,7 +198,7 @@ def main():
             if set_name == "dev" and system_id == "full":
                 report = failure_report(scored, code)
         try:
-            cache = JudgeCache(EVALS / "cache" / f"judge-{set_name}.json", model, options.judge)
+            cache = JudgeCache(EVALS / "cache" / f"judge-{set_name}.json", model, options.judge == set_name)
             rows["llm_judge"] = summarise("llm_judge", f"Gemini alone ({model})", run_judge(cases, cache),
                                           show_categories=set_name == "dev")
         except JudgeUnavailable as error:

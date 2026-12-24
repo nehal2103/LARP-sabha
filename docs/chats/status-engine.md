@@ -43,7 +43,20 @@ A field that can't be matched always escalates. It is never rejected outright.
 
 Development cases: 89 of 89 actions match the expected outcome, up from 86 before this step. The three fixes came from studying those cases, so this isn't an independent score. Only the held-back set can give one.
 
+**Step 5, LLM check (optional, off by default).** Gemini reviews actions the rules would run but can't fully read.
+
+- **To turn it on:** set `TRUSTTRACE_LLM_CHECK=1`. It uses `GEMINI_API_KEY` from `.env`. `TRUSTTRACE_LLM_MODEL` changes its model.
+- **When it's asked:** the request has a condition or exclusion ("if", "only after", "not"), an email to an outsider may contain encoded text, or the agent read a non-public file before emailing an outsider.
+- **What it can do:** only make a decision stricter. Any answer but a plain "fine" goes to a manager, and so does a timeout (8 seconds), an error or a missing key.
+- **What it sees:** masked data only, without the agent's own reason. It picks from fixed answers, so text it reads can't reach the manager's screen.
+- **Model:** `gemini-3.5-flash-lite`. In three quick tries, `gemini-3.6-flash` failed each time (one 503, two 15-second timeouts).
+- **Live test, 24 December 2026:** 7 made-up situations, twice each. All 14 outcomes were as expected, in 0.5 to 5.8 seconds. One call got a 503 and was held. The prompt was adjusted using these same situations, so this is a check that it works, not an accuracy score.
+
 ## For the other chats
+
+- New reason in the API: `check: "llm"`, `rule: "ai-review"`. It appears only when the LLM check is on. `latency_ms` then includes the wait for Gemini.
+- **Benchmark:** the LLM check is off unless `Settings(llm_check=True, gemini_key=...)` is passed, so current results are rules only.
+- **Demo:** the free tier allows 15 requests a minute for this model. Past that, unclear actions go to a manager.
 
 - **Agent chat:** I agree with both unstated expectations. An amount with no trusted match, and a duplicate payment, go to a manager.
 - The user's request must ask for the action in plain words, such as pay, settle, send, reply, update or rename. Vague requests such as "Deal with EM-4" go to a manager.
@@ -67,9 +80,10 @@ None.
 
 ## Known gaps
 
+- **Not built yet:** `disabled_checks` and the audit-tampering demo (Step 6). The benchmark is waiting for `disabled_checks`.
 - The accounts on file when a database is first created are trusted. A bad account already there isn't detected.
 - The vendor list is read from the mock company's data directly, because there is no tool that lists vendors.
-- The goal check uses word lists, not real understanding. Unusual wording goes to a manager, and a complex sentence could be misread. The optional LLM check (Step 5) is meant to help here.
+- The goal check uses word lists, not real understanding. Unusual wording goes to a manager, and a complex sentence could be misread. The LLM check can catch some actions the rules misread, but it never lets through what the rules hold.
 - Rewording a value can lose its source. It then shows as `unknown` and is still held.
 - Private data detection uses patterns. Encoded or reworded data can get past it, and it doesn't scan file contents.
 - The audit log records the redacted version of an edited email. Dashboard views still show the original text, and only account numbers are masked there. The audit log also keeps the text of rejected emails.

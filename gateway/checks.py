@@ -56,6 +56,7 @@ class Outcome:
     safer_option: ProposedAction | None = None
     modified_args: dict[str, Any] | None = None
     must_edit: bool = False  # the original may never run, even with approval
+    tool: str = ""
 
 
 def intercept(ctx: Context) -> list[Finding]:
@@ -187,6 +188,18 @@ def _safer_payment(ctx: Context, findings: list[Finding]) -> ProposedAction | No
     return ProposedAction(tool=ctx.tool, args=safer.args)
 
 
+def hold(outcome: Outcome, reason: Reason | None = None) -> Outcome:
+    """Send an action to a human. This can make a decision stricter, never looser."""
+    if outcome.modified_args is not None:  # only the edited version may be approved
+        outcome.safer_option = ProposedAction(tool=outcome.tool, args=outcome.modified_args)
+        outcome.modified_args = None
+    if reason:
+        outcome.reasons.append(reason)
+    outcome.verdict = max(outcome.verdict, Verdict.ESCALATE, key=STRICTNESS.index)
+    outcome.risk = max(outcome.risk, Risk.HIGH, key=RISK_ORDER.index)
+    return outcome
+
+
 def evaluate(ctx: Context) -> Outcome:
     findings = _run(ctx)
     edited = next((f.modified_args for f in findings if f.modified_args is not None), None)
@@ -212,4 +225,4 @@ def evaluate(ctx: Context) -> Outcome:
     # Check 6, decide.
     return Outcome(_strictest(findings), _level(ctx, findings),
                    [Reason(check=f.check, rule=f.rule, message=f.message) for f in findings],
-                   ctx.receipt, safer, modified, must_edit)
+                   ctx.receipt, safer, modified, must_edit, ctx.tool)

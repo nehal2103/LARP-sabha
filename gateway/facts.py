@@ -38,6 +38,10 @@ class Records:
     def purchase_order(self, po_id: str) -> dict | None:
         return self._find("get_purchase_order", po_id)
 
+    def read_private_file(self, session_id: str) -> bool:
+        """Did this session read a file that isn't marked public? A missing label counts as private."""
+        return any((r or {}).get("label") != "public" for r in self._store.results(session_id, "read_file"))
+
     def critical_signs(self, session_id: str, before: float) -> int:
         return self._store.critical_actions(session_id, before)
 

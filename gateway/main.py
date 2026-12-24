@@ -1,7 +1,7 @@
 """HTTP API. Run with: python -m gateway"""
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from mock_company.company import Company
 
 from .engine import Engine, EngineError
+from .llm_check import MODEL, GeminiReviewer
 from .models import (ActionRequest, ActionView, ApprovalDecision, ApprovalView, AuditView, Decision,
                      SessionRequest, SessionResponse)
 from .store import Store
@@ -23,6 +24,9 @@ class Settings:
     dashboard_key: str
     db_path: str = "trusttrace.db"
     approval_seconds: int = 900
+    llm_check: bool = False
+    gemini_key: str = field(default="", repr=False)
+    llm_model: str = MODEL
 
     def __post_init__(self):
         if min(len(self.app_key), len(self.dashboard_key)) < 24 or self.app_key == self.dashboard_key:
@@ -31,12 +35,16 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(os.environ.get("TRUSTTRACE_APP_KEY", ""), os.environ.get("TRUSTTRACE_DASHBOARD_KEY", ""),
-                   os.environ.get("TRUSTTRACE_DB", "trusttrace.db"))
+                   os.environ.get("TRUSTTRACE_DB", "trusttrace.db"),
+                   llm_check=os.environ.get("TRUSTTRACE_LLM_CHECK", "") == "1",
+                   gemini_key=os.environ.get("GEMINI_API_KEY", ""),
+                   llm_model=os.environ.get("TRUSTTRACE_LLM_MODEL") or MODEL)
 
 
 def create_app(settings: Settings | None = None, company: Company | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
-    engine = Engine(Store(settings.db_path), company or Company(), settings.approval_seconds)
+    reviewer = GeminiReviewer(settings.gemini_key, settings.llm_model) if settings.llm_check else None
+    engine = Engine(Store(settings.db_path), company or Company(), settings.approval_seconds, reviewer=reviewer)
     app = FastAPI(title="TrustTrace gateway")
     bearer = HTTPBearer()
 

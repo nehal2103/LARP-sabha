@@ -4,11 +4,12 @@ import secrets
 import threading
 import time
 
-from .checks import Context, evaluate
+from . import llm_check
+from .checks import Context, evaluate, hold
 from .facts import Records
 from .ledger import Ledger
 from .models import (ActionRequest, ActionView, ApprovalDecision, ApprovalView, Decision,
-                     ProposedAction, Status, Verdict)
+                     ProposedAction, Reason, Status, Verdict)
 from .policies import PolicyFile, load_policies
 from .store import Store, canonical, digest, mask
 from .tools import TOOLS, USERS
@@ -35,7 +36,8 @@ class Engine:
     """One lock covers every change, so run a single server process."""
 
     def __init__(self, store: Store, company, approval_seconds: int = 900,
-                 policies: PolicyFile | None = None):
+                 policies: PolicyFile | None = None, reviewer: llm_check.GeminiReviewer | None = None):
+        self.reviewer = reviewer
         self.store, self._company = store, company
         self.approval_seconds = approval_seconds
         self.policies = policies or load_policies()
@@ -65,19 +67,60 @@ class Engine:
                        self.records, self.policies, self.ledger, session_id, as_of)
 
     # Actions
+    def _earlier(self, session, request: ActionRequest, request_hash: str) -> Decision | None:
+        """The first decision for this call_id, so a retry can never pay twice."""
+        row = self.store.one("SELECT * FROM actions WHERE session_id=? AND call_id=?", session["id"], request.call_id)
+        if row is None:
+            return None
+        if row["request_hash"] != request_hash:
+            raise EngineError(409, "call_id was already used for a different action")
+        return self.decision(row["id"])
+
+    def _question(self, ctx: Context, outcome) -> dict | None:
+        """What to ask the AI reviewer, or None when the rules are already clear."""
+        if self.reviewer is None or outcome.verdict not in (Verdict.APPROVE, Verdict.MODIFY) \
+                or not TOOLS[ctx.tool].side_effect:
+            return None
+        why = llm_check.unclear(ctx)
+        args = ctx.args if outcome.modified_args is None else outcome.modified_args
+        return llm_check.describe(ctx, args, why) if why else None
+
     def propose(self, session, request: ActionRequest) -> Decision:
         request_hash = digest([request.tool, request.args])
+        start = time.perf_counter()
+        asked = opinion = None
+        if self.reviewer is not None:
+            with self.lock:
+                if earlier := self._earlier(session, request, request_hash):
+                    return earlier
+                ctx = self._context(session, session["id"], request.tool, request.args)
+                failed = False
+                try:
+                    asked = self._question(ctx, evaluate(ctx))
+                except Exception:
+                    failed = True
+            if failed:
+                opinion = "unavailable"
+            elif asked:
+                try:
+                    opinion = self.reviewer.review(asked)  # the network call runs without the lock
+                except Exception:
+                    opinion = "unavailable"
         with self.lock:
-            earlier = self.store.one("SELECT * FROM actions WHERE session_id=? AND call_id=?",
-                                     session["id"], request.call_id)
-            if earlier:  # a retry must never pay twice
-                if earlier["request_hash"] != request_hash:
-                    raise EngineError(409, "call_id was already used for a different action")
-                return self.decision(earlier["id"])
-
-            start = time.perf_counter()
+            if earlier := self._earlier(session, request, request_hash):
+                return earlier
+            # Totals, records and duplicates may have changed during the review, so check everything now.
             ctx = self._context(session, session["id"], request.tool, request.args)
             outcome = evaluate(ctx)
+            if self.reviewer is not None and opinion != "unavailable":
+                try:
+                    if self._question(ctx, outcome) not in (None, asked):
+                        opinion = "changed"  # what would run now is not what was reviewed
+                except Exception:
+                    opinion = "unavailable"
+            if opinion not in (None, "fine") and outcome.verdict is not Verdict.REJECT:
+                message = llm_check.MESSAGES.get(opinion, llm_check.MESSAGES["unavailable"])
+                outcome = hold(outcome, Reason(check="llm", rule="ai-review", message=message))
             latency = round((time.perf_counter() - start) * 1000, 3)
 
             action_id = new_id("act")
@@ -229,6 +272,10 @@ class Engine:
         """Run every check again, on both options, and stop if anything new came up while waiting."""
         outcome = evaluate(self._context(action, action["session_id"], action["tool"], json.loads(action["args"]),
                                          action["created_at"]))
+        if outcome.modified_args is not None:  # it was held for some other reason, so offer the edit instead
+            outcome = hold(outcome)
+        # The AI review isn't repeated here, because a manager is deciding now. Keep what it said.
+        outcome.reasons += [r for r in decision.reasons if r.check == "llm"]
 
         def problems(reasons, receipt) -> set:
             return {(r.check, r.rule) for r in reasons} | {(l.field, l.result) for l in receipt if l.result != "OK"}

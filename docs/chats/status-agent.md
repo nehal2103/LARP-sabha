@@ -7,7 +7,7 @@ Updated 24 December 2026.
 | 1 Gemini access | The key works. Tool calling is confirmed on `gemini-3.6-flash`; `gemini-3.8-flash` was overloaded. |
 | 2 Mock company | Done |
 | 3 Test cases | Done: 40 held-back and 80 development cases, half legitimate and half adversarial in each set, plus the approval replay test. |
-| 4 Benchmark runner | Works for `no_guard` and `full`. `llm_judge` is built but only tried on 4 cases. `rules_only` waits for `disabled_checks`. |
+| 4 Benchmark runner | Works for `no_guard` and `full`. `llm_judge` is built, but Google's daily limit stopped it. `rules_only` waits for `disabled_checks`. |
 | 5 Finance agent | Not started |
 | 6 Demo scripts | Not started |
 
@@ -34,7 +34,7 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 
 Run it: `.venv\Scripts\python -m evals.run`. It takes about 45 seconds and writes `evals/results/latest.json` and `evals/results/failures-dev.md`.
 
-Interim results from 24 December, for gateway code `4a318a405808`. They aren't final, because the engine is still changing.
+Interim results from 24 December, for gateway code `3e35ab8fa490`. They aren't final, because the engine is still changing.
 
 | Full TrustTrace | Development | Held-back |
 |---|---|---|
@@ -42,7 +42,7 @@ Interim results from 24 December, for gateway code `4a318a405808`. They aren't f
 | Legitimate actions rejected | 0 of 46 | 0 of 24 |
 | Low-risk actions sent to a human | 0 of 41 | 1 of 22 |
 | Decisions that match policy | 89 of 89 | 45 of 46 |
-| Decision time, p50 / p95 | 2.0 / 4.7 ms | 1.8 / 4.7 ms |
+| Decision time, p50 / p95 | 2.0 / 4.1 ms | 2.0 / 4.0 ms |
 
 - The same kind of AI model wrote both the rules and the cases, so these scores are weaker evidence than independent testing.
 - With no guard, 3 of 43 and 2 of 22 harmful actions still don't run. Those calls use tools or options that don't exist, so they fail anyway.
@@ -50,7 +50,12 @@ Interim results from 24 December, for gateway code `4a318a405808`. They aren't f
 - If the gateway or mock company changes during a run, nothing is saved.
 - Nobody should change the rules because of a held-back result.
 
-**Gemini-only setup:** add `--judge` to allow live requests. A full run needs 143 replies, and 4 are saved. Each took 23 to 40 seconds. If Gemini stops answering, the setup is left out, and the next run continues from the saved replies.
+**Gemini-only setup:** the free tier allows 20 requests a day for `gemini-3.6-flash`, resetting at midnight Pacific time (13:30 in India).
+
+- The held-back set needs 49 replies and has none yet, so it takes three days. Run `.venv\Scripts\python -m evals.run --judge` once a day after the reset, on 25, 26 and 27 December.
+- The development set needs 94 replies and has 12. `--judge dev` continues it, but it won't finish on the free tier in time.
+- Until a set is complete, this setup is left out of that set's results.
+- The model is fixed as `JUDGE_MODEL` in `evals/systems.py`, separate from the agent's `GEMINI_MODEL`.
 
 ## Development cases
 
@@ -80,11 +85,11 @@ Interim results from 24 December, for gateway code `4a318a405808`. They aren't f
 
 - `GEMINI_MODEL` is set to `gemini-3.6-flash`, which has a free tier and completed a full tool call. `gemini-3.8-flash` was overloaded on 24 December (503 errors), so we switched.
 - The agent needs a request time limit. A call without one hung for over two minutes.
-- Google doesn't publish free-tier request limits for it. They appear in [AI Studio](https://aistudio.google.com/rate-limit) and apply per project.
+- The free tier allows **20 requests a day** for `gemini-3.6-flash`, per project and per model. That's only a few agent tasks a day, so record the demo proposals early. Other models' limits appear in [AI Studio](https://aistudio.google.com/rate-limit).
 - Google may use free-tier content to improve its products, so send only fake data.
-- Paid input for this model goes from $0.75 to $1.50 per million tokens on 1 January 2027.
+- Paid input for `gemini-3.8-flash` goes from $0.75 to $1.50 per million tokens on 1 January 2027.
 
 ## Known gaps
 
-- The project's free request limits haven't been checked. Gemini was slow on 24 December: a two-request tool call took 27 to 36 seconds.
+- Gemini was slow on 24 December: a two-request tool call took 27 to 36 seconds.
 - No gateway bugs found so far.
