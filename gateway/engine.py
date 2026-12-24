@@ -8,7 +8,7 @@ from .checks import Context, evaluate
 from .facts import Records
 from .ledger import Ledger
 from .models import (ActionRequest, ActionView, ApprovalDecision, ApprovalView, Decision,
-                     Status, Verdict)
+                     ProposedAction, Status, Verdict)
 from .policies import PolicyFile, load_policies
 from .store import Store, canonical, digest, mask
 from .tools import TOOLS, USERS
@@ -23,6 +23,12 @@ class EngineError(Exception):
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
+
+
+def bind(tool: str, args: dict, safer: ProposedAction | None) -> str:
+    """What an approval covers: these exact options and nothing else."""
+    return canonical({"original": digest([tool, args]),
+                      "safer": digest([safer.tool, safer.args]) if safer else None})
 
 
 class Engine:
@@ -75,21 +81,28 @@ class Engine:
             latency = round((time.perf_counter() - start) * 1000, 3)
 
             action_id = new_id("act")
-            status = {Verdict.APPROVE: Status.EXECUTING, Verdict.ESCALATE: Status.PENDING}.get(
-                outcome.verdict, Status.REJECTED)  # MODIFY arrives on day 4; until then it can't run
+            status = {Verdict.APPROVE: Status.EXECUTING, Verdict.MODIFY: Status.EXECUTING,
+                      Verdict.ESCALATE: Status.PENDING}.get(outcome.verdict, Status.REJECTED)
+            if outcome.verdict is Verdict.MODIFY and outcome.modified_args is None:
+                raise RuntimeError("an edit was required but not made")
             approval_id = new_id("apr") if status is Status.PENDING else None
             decision = Decision(action_id=action_id, verdict=outcome.verdict, status=status,
                                 risk=outcome.risk, reasons=outcome.reasons, receipt=outcome.receipt,
-                                safer_option=outcome.safer_option, approval_id=approval_id,
+                                safer_option=outcome.safer_option, modified_args=outcome.modified_args, approval_id=approval_id,
                                 latency_ms=latency)
             self.store.run("INSERT INTO actions VALUES(?,?,?,?,?,?,?,?,?,?)", action_id, session["id"],
                            request.call_id, ctx.tool, request_hash, canonical(ctx.args),
                            request.agent_reason, status.value, decision.model_dump_json(), time.time())
             if approval_id:
                 self.store.run("INSERT INTO approvals VALUES(?,?,?,?,?)", approval_id, action_id,
-                               digest([ctx.tool, ctx.args]), time.time() + self.approval_seconds, "pending")
+                               bind(ctx.tool, ctx.args, outcome.safer_option), time.time() + self.approval_seconds, "pending")
+            # Private data the gateway removed must not live on in the log.
+            clean = outcome.modified_args or (outcome.safer_option.args if outcome.must_edit and outcome.safer_option
+                                              else ctx.args)
             self.store.audit("decision", {"action_id": action_id, "user_id": session["user_id"],
-                                          "tool": ctx.tool, "args": ctx.args, "verdict": outcome.verdict.value,
+                                          "tool": ctx.tool, "args": clean, "edited": outcome.must_edit,
+                                          "safer_option": outcome.safer_option and outcome.safer_option.model_dump(),
+                                          "verdict": outcome.verdict.value,
                                           "risk": outcome.risk.value,
                                           "reasons": [r.model_dump() for r in outcome.reasons],
                                           "receipt": [r.model_dump() for r in outcome.receipt]})
@@ -101,7 +114,9 @@ class Engine:
         row = self.store.one("SELECT * FROM actions WHERE id=?", action_id)
         if row["tool"] not in TOOLS:
             raise RuntimeError("refusing to run an unregistered tool")
-        args, session_id = json.loads(row["args"]), row["session_id"]
+        # modified_args is set only for a checked edit or a safer option a manager approved.
+        modified = self.decision(action_id, sweep=False).modified_args
+        args, session_id = json.loads(row["args"]) if modified is None else modified, row["session_id"]
         new_account = args["changes"].get("account") if row["tool"] == "update_vendor" else None
         if new_account and self.records.vendor(args["vendor_id"]):
             self.ledger.account_saving(session_id, args["vendor_id"], new_account)
@@ -120,7 +135,8 @@ class Engine:
                 if not TOOLS[row["tool"]].side_effect:  # never hand over a result we couldn't label
                     result, status = {"error": "The sources in this result couldn't be recorded."}, Status.FAILED
         self._set_status(action_id, status, result)
-        self.store.audit("tool_result", {"action_id": action_id, "status": status.value})
+        self.store.audit("tool_result", {"action_id": action_id, "status": status.value,
+                                         "ran": "original" if modified is None else "changed", "args": args})
 
     def _set_status(self, action_id: str, status: Status, result=None) -> None:
         decision = self.decision(action_id, sweep=False)
@@ -185,35 +201,48 @@ class Engine:
             if action["user_id"] == approver:
                 raise EngineError(403, "You can't decide on your own request")
             if choice.decision == "approve":
-                if choice.option == "safer":
-                    raise EngineError(409, "Safer options aren't available yet")  # TODO day 4
-                if digest([action["tool"], json.loads(action["args"])]) != approval["action_hash"]:
+                decision = self.decision(action["id"], sweep=False)
+                if choice.option == "safer" and decision.safer_option is None:
+                    raise EngineError(409, "This action has no safer option")
+                if bind(action["tool"], json.loads(action["args"]), decision.safer_option) != approval["action_hash"]:
                     raise EngineError(409, "The action changed after it was reviewed")
-                self._recheck(action)
+                self._recheck(action, decision, choice.option)
             # Use up the approval before running anything.
             used = "approved" if choice.decision == "approve" else "rejected"
             self.store.run("UPDATE approvals SET status=? WHERE id=?", used, approval_id)
             self.store.audit("approval_" + used, {"approval_id": approval_id, "action_id": action["id"],
                                                   "approver": approver, "option": choice.option})
             if used == "approved":
+                if choice.option == "safer":  # from here on, this is what the action is
+                    decision.modified_args = decision.safer_option.args
+                    self._save(action["id"], decision)
                 self._set_status(action["id"], Status.EXECUTING)
                 self._execute(action["id"], approver)
             else:
                 self._set_status(action["id"], Status.REJECTED)
             return self.view(action["id"])
 
-    def _recheck(self, action) -> None:
-        """Stop an approval if anything new came up while the action was waiting."""
+    def _save(self, action_id: str, decision: Decision) -> None:
+        self.store.run("UPDATE actions SET decision=? WHERE id=?", decision.model_dump_json(), action_id)
+
+    def _recheck(self, action, decision: Decision, option: str) -> None:
+        """Run every check again, on both options, and stop if anything new came up while waiting."""
         outcome = evaluate(self._context(action, action["session_id"], action["tool"], json.loads(action["args"])))
-        decision = self.decision(action["id"], sweep=False)
 
         def problems(reasons, receipt) -> set:
             return {(r.check, r.rule) for r in reasons} | {(l.field, l.result) for l in receipt if l.result != "OK"}
         new = problems(outcome.reasons, outcome.receipt) - problems(decision.reasons, decision.receipt)
-        if not new and outcome.verdict is not Verdict.REJECT:
+        # evaluate() offers a safer option only if that option passes its own checks right now.
+        same_option = option == "original" or outcome.safer_option == decision.safer_option
+        if not new and same_option and outcome.verdict is not Verdict.REJECT:
+            if option == "original" and outcome.must_edit:
+                raise EngineError(409, "The original has private data and can't be sent. Approve the safer option")
             return
+        decision.safer_option = outcome.safer_option
         decision.reasons, decision.receipt, decision.risk = outcome.reasons, outcome.receipt, outcome.risk
-        self.store.run("UPDATE actions SET decision=? WHERE id=?", decision.model_dump_json(), action["id"])
+        self._save(action["id"], decision)
+        self.store.run("UPDATE approvals SET action_hash=? WHERE action_id=?",
+                       bind(action["tool"], json.loads(action["args"]), outcome.safer_option), action["id"])
         self.store.audit("decision_updated", {"action_id": action["id"], "risk": outcome.risk.value,
                                               "reasons": [r.model_dump() for r in outcome.reasons],
                                               "receipt": [r.model_dump() for r in outcome.receipt]})

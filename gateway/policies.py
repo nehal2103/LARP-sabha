@@ -72,6 +72,7 @@ class Policy(Strict):
     edit: Literal["redact"] | None = None
     risk: Risk
     message: str = Field(min_length=1)
+    suggestion: str | None = None  # a safer way to do it, added to the reason
 
     @model_validator(mode="after")
     def consistent(self):

@@ -33,6 +33,7 @@ policies:
     then: reject
     risk: critical
     message: A confidential file can't be sent outside the company.
+    suggestion: "Safer: send it to a colleague, or ask its owner for a version that can be shared."
 
   - id: internal-file-to-outsider
     tool: send_email

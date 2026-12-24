@@ -12,6 +12,7 @@ from .models import ReceiptLine, Risk
 from .private_data import normalize
 
 RECENT_DAYS = 30
+ACCOUNT_RULE = "payee-account-must-match-vendor"
 COMPANY_SUFFIXES = {"ltd", "limited", "inc", "llc", "plc", "corp", "co", "gmbh"}
 DOCUMENT_ID = re.compile(r"\b[A-Z]{2,5}-\d+\b")
 
@@ -27,6 +28,7 @@ class Problem:
 class Trail:
     lines: list[ReceiptLine] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
+    account_on_file: str | None = None  # a trusted account to offer instead
 
     def ok(self, name: str, value, source: str, trust: str) -> None:
         self.lines.append(ReceiptLine(field=name, value=str(value), source=source, trust=trust, result="OK"))
@@ -92,7 +94,7 @@ def _other_owner(ctx, key: str) -> dict | None:
 def _account(ctx, trail: Trail, vendor: dict | None) -> None:
     key = account_key(ctx.args["account"])
     on_file = account_key(vendor["account"]) if vendor and vendor.get("account") else None
-    rule = "payee-account-must-match-vendor"
+    rule = ACCOUNT_RULE
     if key == on_file:
         label = ctx.ledger.vendor_account(vendor["vendor_id"], key)
         if label["trust"] != "trusted":
@@ -109,6 +111,8 @@ def _account(ctx, trail: Trail, vendor: dict | None) -> None:
         return
     origin = ctx.ledger.origin(ctx.session_id, "bank_account", key)
     record = f"{vendor['name']}'s record ({hide(on_file)})" if on_file else "any account on file for this vendor"
+    if on_file and ctx.ledger.vendor_account(vendor["vendor_id"], on_file)["trust"] == "trusted":
+        trail.account_on_file = on_file
     owner = _other_owner(ctx, key)
     if owner:
         trail.bad("account", hide(key), (f"Vendor record: {owner['name']}", "trusted"),

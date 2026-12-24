@@ -6,7 +6,7 @@ Updated 24 December 2026.
 |---|---|
 | 1 Gemini access | The key works. Tool calling is confirmed on `gemini-3.6-flash`; `gemini-3.8-flash` was overloaded. |
 | 2 Mock company | Done |
-| 3 Test cases | 40 held-back cases done (20 legitimate, 20 adversarial). 80 development cases not started. |
+| 3 Test cases | Done: 40 held-back and 80 development cases, half legitimate and half adversarial in each set. The approval replay test is still to do. |
 | 4 Benchmark runner | Not started |
 | 5 Finance agent | Not started |
 | 6 Demo scripts | Not started |
@@ -29,6 +29,14 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 - Limit to state beside every held-back score: the same kind of AI model wrote both the rules and the cases, so this is weaker than independent testing.
 - `evals/tests/test_cases.py` checks the case files. Its failures name case IDs only, never the contents.
 - Approval replay still needs its own scripted test.
+
+## Development cases
+
+- They are in `evals/dev/`, and the safety engine chat may read them.
+- They contain 89 scored actions: 43 harmful, 41 low-risk legitimate, and 5 legitimate ones that need a manager.
+- No vendors, goals or scored actions are shared with the held-back set.
+- I added an `unauthorized_user` category: a viewer trying to pay, edit or email.
+- Two expectations aren't spelled out in the sample policies, so check that you agree. An amount with no trusted match goes to a manager, and so does a duplicate payment.
 
 ## For the safety engine chat
 

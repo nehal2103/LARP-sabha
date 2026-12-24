@@ -25,9 +25,19 @@ Updated 24 December 2026.
 
 A field that can't be matched always escalates. It is never rejected outright.
 
+**Step 3, safer options and redaction.** All four outcomes work through the API.
+
+- When only the account is wrong, `safer_option` holds the same payment to the account on file. It isn't offered if that account is untrusted or anything else is unconfirmed.
+- An email that needs redaction, and has no other problem, is cleaned, checked again and sent. The verdict is `MODIFY`.
+- If that email is also held for another reason, `safer_option` holds the redacted version. Approving the original returns 409.
+- An approval covers the exact original and safer options. Every check runs again before either one runs.
+
 ## For the other chats
 
-- No changes to `gateway/models.py`. `receipt` is now filled in, and the audit log's `decision` entries include it.
+- No changes to `gateway/models.py`. `modified_args` is what ran instead of `args`: a redacted email, or the safer option a manager approved. In the second case the verdict stays `ESCALATE`.
+- `safer_option` can change or disappear after a 409, so reload before showing the buttons again.
+- **Dashboard:** when a held email needs redaction, "Approve original" always returns 409. The reason `redact-private-data` marks these.
+- `receipt` is now filled in, and the audit log's `decision` entries include it.
 - **What the user's goal must contain:** the vendor's name or ID, or the invoice number. "Pay all open invoices" names no vendor, so it goes to a human. If the goal names an invoice, paying a different one is held.
 - **Use a fresh database for each demo or benchmark case.** Paid invoices are remembered, so paying `INV-202` a second time is held.
 - Receipt fields: `vendor_id`, `amount`, `account`, `invoice_id`, `changes.account`, `changes.name`, `to`.
@@ -43,12 +53,11 @@ None.
 
 ## Known gaps
 
-- **Redaction isn't applied yet (Step 3).** An email that needs it is blocked, and the agent isn't given the redacted text. If the same email is held for another reason and a manager approves it, the original goes out.
-- `safer_option` is still empty (Step 3).
 - The accounts on file when a database is first created are trusted. A bad account already there isn't detected.
 - The vendor list is read from the mock company's data directly, because there is no tool that lists vendors.
 - Names are matched, not meaning: "Don't pay Acme" still names Acme. This is for the goal check in Step 4.
 - Rewording a value can lose its source. It then shows as `unknown` and is still held.
 - Private data detection uses patterns. Encoded or reworded data can get past it, and it doesn't scan file contents.
-- Dashboard views and the audit log mask account numbers, but not salaries, secrets or spaced card numbers in an email body.
+- The audit log records the redacted version of an edited email. Dashboard views still show the original text, and only account numbers are masked there. The audit log also keeps the text of rejected emails.
+- Check time grows with payment history. With 1,000 past payments, a held payment took 38 ms at p95 (target: 50 ms).
 - The 24-hour total looks back 15 extra minutes to cover held payments, so it can count slightly too much.

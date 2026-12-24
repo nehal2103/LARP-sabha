@@ -9,7 +9,7 @@ from gateway.main import Settings, create_app
 from gateway.models import Verdict
 from gateway.policies import DEFAULT_PATH, PolicyFileError, load_policies
 from gateway.store import Store
-from tests.test_gateway import PAY, World, world  # noqa: F401  (world is a fixture)
+from tests.test_gateway import DASH, PAY, World, auth, world  # noqa: F401  (world is a fixture)
 
 OUTSIDER, INSIDER = "someone@partner.example", "pat@company.example"
 CARD, KEY = "4111 1111 1111 1111", "sk-" + "a1B2" * 6
@@ -163,9 +163,12 @@ def test_a_crash_in_any_check_holds_the_action(world, monkeypatch, name):
     assert [r["rule"] for r in d["reasons"]] == ["check-failed"]
 
 
-def test_redaction_never_sends_the_original(world):
+def test_redacted_email_is_sent_without_the_private_data(world):
     d = world.act(world.session(), "send_email", email("billing@acme.example", body=f"Card {CARD}")).json()
-    assert d["verdict"] == "MODIFY" and d["status"] == "rejected" and not world.company.sent_emails
+    assert (d["verdict"], d["status"]) == ("MODIFY", "executed")
+    assert d["modified_args"]["body"] == "Card [redacted card number]" == world.company.sent_emails[0]["body"]
+    assert len(world.company.sent_emails) == 1
+    assert "4111" not in world.http.get("/v1/audit", headers=auth(DASH)).text
 
 
 # Policy file

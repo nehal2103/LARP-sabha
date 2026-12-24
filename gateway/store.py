@@ -66,9 +66,9 @@ class Store:
             return self.db.execute(sql, params).rowcount
 
     def payments(self, since: float = 0) -> list[dict]:
-        """Payments that ran, or may have run if the server stopped midway."""
+        """Payments as they were made: ones that ran, or may have run if the server stopped midway."""
         return [json.loads(r["args"]) for r in self.all(
-            "SELECT args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
+            "SELECT coalesce(json_extract(decision, '$.modified_args'), args) AS args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
             "AND created_at>? ORDER BY created_at", since)]
 
     def paid_to_vendor(self, vendor_id: str, seconds: float) -> Decimal:
