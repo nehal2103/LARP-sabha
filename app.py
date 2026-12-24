@@ -1,0 +1,392 @@
+import html
+import io
+import os
+import time
+import uuid
+from typing import Dict, List, Optional
+
+import pandas as pd
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from sklearn.model_selection import train_test_split
+
+from pipeline.corrector import CorrectorAgent
+from pipeline.detectors import DetectorsAgent
+from pipeline.llm_verifier import GeminiVerifier
+from pipeline.models import ChangeLogEntry
+from pipeline.profiler import ProfilerAgent
+from pipeline.verifier import VerifierAgent
+
+app = FastAPI(title="Multi-Agent Data Quality Management")
+
+OUTPUT_ROOT = os.path.join("outputs", "web")
+os.makedirs(OUTPUT_ROOT, exist_ok=True)
+
+# In-memory session store keyed by session_id
+SESSIONS: Dict[str, dict] = {}
+
+BASE_STYLE = """
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; color: #1f2937; background: #f9fafb; }
+  h1, h2 { color: #111827; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 20px; margin-bottom: 20px; }
+  .btn { display: inline-block; padding: 8px 14px; border-radius: 6px; border: 1px solid #2563eb; background: #2563eb; color: #fff; text-decoration: none; cursor: pointer; font-size: 14px; }
+  .btn-secondary { background: #fff; color: #2563eb; }
+  .btn-ai { background: #7c3aed; border-color: #7c3aed; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  th, td { border: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; }
+  th { background: #f3f4f6; }
+  .stats { display: flex; flex-wrap: wrap; gap: 12px; }
+  .stat { background: #f3f4f6; padding: 10px 14px; border-radius: 6px; min-width: 120px; }
+  .stat b { display: block; font-size: 18px; color: #111827; }
+  .muted { color: #6b7280; font-size: 13px; }
+  .scroll-x { overflow-x: auto; }
+  label { display: block; margin: 8px 0 4px; font-weight: 600; }
+  input[type=text], input[type=file] { padding: 6px; width: 100%; max-width: 400px; }
+</style>
+"""
+
+
+def _esc(val) -> str:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    return html.escape(str(val))
+
+
+def _save_session_files(session_id: str, sess: dict) -> None:
+    sdir = os.path.join(OUTPUT_ROOT, session_id)
+    os.makedirs(sdir, exist_ok=True)
+    sess["corrected_df"].to_csv(os.path.join(sdir, "corrected.csv"), index=False)
+    pd.DataFrame([vars(c) for c in sess["change_log"]]).to_csv(
+        os.path.join(sdir, "change_log.csv"), index=False
+    )
+    if sess["human_review"]:
+        pd.DataFrame([vars(c) for c in sess["human_review"]]).to_csv(
+            os.path.join(sdir, "human_review.csv"), index=False
+        )
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Multi-Agent Data Quality</title>{BASE_STYLE}</head>
+<body>
+  <h1>Multi-Agent Data Quality Management</h1>
+  <div class="card">
+    <h2>Upload a CSV Dataset</h2>
+    <p class="muted">Raw data is never overwritten. High-confidence fixes are auto-applied; ambiguous fixes go to Human Review or the AI Agent (GeminiVerifier).</p>
+    <form action="/upload" method="post" enctype="multipart/form-data">
+      <label for="file">CSV File</label>
+      <input type="file" id="file" name="file" accept=".csv" required>
+
+      <label for="target_col">Target Column (optional, for Cleanlab label-noise detection)</label>
+      <input type="text" id="target_col" name="target_col" placeholder="e.g. returned">
+
+      <label>How should ambiguous fixes be reviewed?</label>
+      <div style="margin: 8px 0 16px;">
+        <input type="radio" id="mode_human" name="review_mode" value="human" checked>
+        <label for="mode_human" style="display:inline; font-weight:normal;">Human Review (inspect and accept/reject manually)</label><br>
+        <input type="radio" id="mode_ai" name="review_mode" value="ai">
+        <label for="mode_ai" style="display:inline; font-weight:normal;">AI Agent Review (send ambiguous fixes to GeminiVerifier)</label>
+      </div>
+
+      <button type="submit" class="btn">Upload &amp; Clean CSV</button>
+    </form>
+  </div>
+</body>
+</html>"""
+
+
+@app.post("/upload")
+async def upload_csv(
+    file: UploadFile = File(...),
+    target_col: str = Form(""),
+    review_mode: str = Form("human"),
+):
+    if not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Please upload a .csv file.")
+
+    contents = await file.read()
+    try:
+        raw_df = pd.read_csv(io.BytesIO(contents), dtype=str, keep_default_na=False)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to read CSV: {e}")
+
+    t_col: Optional[str] = target_col.strip() or None
+    if t_col and t_col not in raw_df.columns:
+        t_col = None
+
+    use_llm = review_mode == "ai"
+    t0 = time.perf_counter()
+
+    profiler = ProfilerAgent()
+    profiles = profiler.profile(raw_df)
+
+    detectors = DetectorsAgent()
+    issues = detectors.detect(raw_df, profiles, target_col=t_col)
+
+    train_idx = raw_df.index
+    if len(raw_df) >= 4:
+        train_idx, _ = train_test_split(raw_df.index, test_size=0.25, random_state=42)
+
+    corrector = CorrectorAgent()
+    _, proposed_fixes = corrector.propose_fixes(
+        raw_df, profiles, issues, train_indices=train_idx, target_col=t_col
+    )
+
+    verifier = VerifierAgent(confidence_threshold=0.85, use_llm=use_llm)
+    corrected_df, change_log, human_review, scores_before, scores_after = (
+        verifier.verify_and_apply(raw_df, proposed_fixes, profiles)
+    )
+
+    elapsed = round(time.perf_counter() - t0, 3)
+    session_id = str(uuid.uuid4())[:8]
+
+    sess = {
+        "filename": file.filename,
+        "raw_df": raw_df,
+        "corrected_df": corrected_df,
+        "profiles": profiles,
+        "change_log": change_log,
+        "human_review": human_review,
+        "avg_before": round(float(scores_before.mean()), 4) if len(scores_before) else 0.0,
+        "avg_after": round(float(scores_after.mean()), 4) if len(scores_after) else 0.0,
+        "issues_detected": len(issues),
+        "fixes_proposed": len(proposed_fixes),
+        "elapsed": elapsed,
+        "review_mode": review_mode,
+        "llm_warning": verifier.last_llm_error,
+    }
+    SESSIONS[session_id] = sess
+    _save_session_files(session_id, sess)
+
+    return RedirectResponse(url=f"/session/{session_id}", status_code=303)
+
+
+@app.get("/session/{session_id}", response_class=HTMLResponse)
+def view_session(session_id: str):
+    sess = SESSIONS.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found.")
+
+    change_log: List[ChangeLogEntry] = sess["change_log"]
+    human_review: List[ChangeLogEntry] = sess["human_review"]
+    corrected_df: pd.DataFrame = sess["corrected_df"]
+
+    auto_applied = sum(1 for c in change_log if c.status == "auto_applied")
+    rejected = sum(1 for c in change_log if c.status == "rejected")
+
+    llm_warning = sess.pop("llm_warning", None)
+    popup_html = ""
+    if llm_warning:
+        safe_msg = html.escape(llm_warning)
+        js_msg = llm_warning.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+        popup_html = f"""
+        <div id="llm-popup" style="position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; z-index:9999;">
+          <div style="background:#fff; border:2px solid #dc2626; border-radius:10px; max-width:460px; padding:22px; box-shadow:0 10px 25px rgba(0,0,0,0.2);">
+            <h2 style="margin-top:0; color:#dc2626;">Gemini AI Unavailable</h2>
+            <p style="margin:12px 0; color:#1f2937;">{safe_msg}</p>
+            <button class="btn" style="background:#dc2626; border-color:#dc2626;" onclick="document.getElementById('llm-popup').style.display='none'">OK</button>
+          </div>
+        </div>
+        <div class="card" style="border-color:#dc2626; background:#fef2f2; color:#991b1b;">
+          <strong>Warning:</strong> {safe_msg}
+        </div>
+        <script>alert('{js_msg}');</script>
+        """
+
+    # Build human review table (show up to 100 items per page)
+    display_items = human_review[:100]
+    review_html = ""
+    if display_items:
+        rows_html = []
+        for idx, entry in enumerate(display_items):
+            disable_accept = "disabled" if entry.new_value == "REVIEW_REQUIRED" else ""
+            rows_html.append(
+                f"<tr>"
+                f"<td>{_esc(entry.row_idx)}</td>"
+                f"<td>{_esc(entry.column)}</td>"
+                f"<td>{_esc(entry.old_value)}</td>"
+                f"<td>{_esc(entry.new_value)}</td>"
+                f"<td>{_esc(entry.reason)}</td>"
+                f"<td>{entry.confidence:.2f}</td>"
+                f"<td>"
+                f"<input type='radio' name='dec_{idx}' value='accept' {disable_accept}> Accept &nbsp;"
+                f"<input type='radio' name='dec_{idx}' value='reject'> Reject &nbsp;"
+                f"<input type='radio' name='dec_{idx}' value='skip' checked> Skip"
+                f"</td>"
+                f"</tr>"
+            )
+        extra_note = (
+            f"<p class='muted'>Showing first 100 of {len(human_review)} remaining items.</p>"
+            if len(human_review) > 100
+            else ""
+        )
+        review_html = f"""
+        <div class="card">
+          <h2>Human Review Queue ({len(human_review)} remaining)</h2>
+          {extra_note}
+          <form action="/session/{session_id}/ai-review" method="post" style="margin-bottom:12px;">
+            <button type="submit" class="btn btn-ai">Send Remaining to AI Agent (Gemini)</button>
+          </form>
+          <form action="/session/{session_id}/review" method="post">
+            <div class="scroll-x">
+              <table>
+                <thead><tr><th>Row</th><th>Column</th><th>Old Value</th><th>Proposed Value</th><th>Reason</th><th>Conf</th><th>Decision</th></tr></thead>
+                <tbody>{''.join(rows_html)}</tbody>
+              </table>
+            </div>
+            <div style="margin-top:12px;">
+              <button type="submit" class="btn">Apply Human Decisions</button>
+            </div>
+          </form>
+        </div>
+        """
+    else:
+        review_html = """
+        <div class="card">
+          <h2>Human Review Queue</h2>
+          <p class="muted">No ambiguous items remaining for review.</p>
+        </div>
+        """
+
+    # Build cleaned data preview (first 20 rows)
+    preview_df = corrected_df.head(20)
+    cols_html = "".join(f"<th>{_esc(c)}</th>" for c in preview_df.columns)
+    data_rows_html = "".join(
+        "<tr>" + "".join(f"<td>{_esc(v)}</td>" for v in row) + "</tr>"
+        for row in preview_df.itertuples(index=False, name=None)
+    )
+
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Results - {_esc(sess['filename'])}</title>{BASE_STYLE}</head>
+<body>
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <h1>Results: {_esc(sess['filename'])}</h1>
+    <a href="/" class="btn btn-secondary">Upload Another CSV</a>
+  </div>
+  {popup_html}
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><span class="muted">Rows</span><b>{len(sess['raw_df'])} → {len(corrected_df)}</b></div>
+      <div class="stat"><span class="muted">Avg Quality</span><b>{sess['avg_before']} → {sess['avg_after']}</b></div>
+      <div class="stat"><span class="muted">Issues Detected</span><b>{sess['issues_detected']}</b></div>
+      <div class="stat"><span class="muted">Auto-Applied</span><b>{auto_applied}</b></div>
+      <div class="stat"><span class="muted">Rejected</span><b>{rejected}</b></div>
+      <div class="stat"><span class="muted">Human Review</span><b>{len(human_review)}</b></div>
+      <div class="stat"><span class="muted">Time</span><b>{sess['elapsed']}s</b></div>
+    </div>
+    <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+      <a href="/download/{session_id}/corrected.csv" class="btn">Download Cleaned CSV</a>
+      <a href="/download/{session_id}/change_log.csv" class="btn btn-secondary">Download Change Log CSV</a>
+    </div>
+  </div>
+
+  {review_html}
+
+  <div class="card">
+    <h2>Cleaned Data Preview (first 20 rows)</h2>
+    <div class="scroll-x">
+      <table>
+        <thead><tr>{cols_html}</tr></thead>
+        <tbody>{data_rows_html}</tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+@app.post("/session/{session_id}/review")
+async def submit_human_review(session_id: str, request: Request):
+    sess = SESSIONS.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found.")
+
+    form = await request.form()
+    human_review: List[ChangeLogEntry] = sess["human_review"]
+    corrected_df: pd.DataFrame = sess["corrected_df"]
+    remaining: List[ChangeLogEntry] = []
+
+    for idx, entry in enumerate(human_review):
+        decision = form.get(f"dec_{idx}", "skip")
+        if decision == "accept" and entry.new_value != "REVIEW_REQUIRED":
+            if entry.row_idx in corrected_df.index and entry.column in corrected_df.columns:
+                corrected_df.at[entry.row_idx, entry.column] = entry.new_value
+            entry.status = "auto_applied"
+            entry.agent = f"{entry.agent}+Human"
+            entry.reason = f"{entry.reason} | Approved by human"
+        elif decision == "reject":
+            entry.status = "rejected"
+            entry.agent = f"{entry.agent}+Human"
+            entry.reason = f"{entry.reason} | Rejected by human"
+        else:
+            remaining.append(entry)
+
+    sess["human_review"] = remaining
+    verifier = VerifierAgent(use_llm=False)
+    sess["avg_after"] = round(float(verifier.score_records(corrected_df, sess["profiles"]).mean()), 4)
+    _save_session_files(session_id, sess)
+
+    return RedirectResponse(url=f"/session/{session_id}", status_code=303)
+
+
+@app.post("/session/{session_id}/ai-review")
+def trigger_ai_review(session_id: str):
+    sess = SESSIONS.get(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found.")
+
+    human_review: List[ChangeLogEntry] = sess["human_review"]
+    if human_review:
+        llm = GeminiVerifier()
+        if llm.enabled:
+            decisions = llm.review_ambiguous_fixes(sess["raw_df"], human_review)
+            if llm.last_error:
+                sess["llm_warning"] = llm.last_error
+            corrected_df: pd.DataFrame = sess["corrected_df"]
+            remaining: List[ChangeLogEntry] = []
+            for q_idx, entry in enumerate(human_review):
+                dec = decisions.get(q_idx)
+                if not dec:
+                    remaining.append(entry)
+                    continue
+                action = str(dec.get("decision", "escalate")).lower()
+                llm_conf = float(dec.get("confidence", entry.confidence))
+                llm_reason = f"{entry.reason} | Gemini: {dec.get('reason', action)}"
+                if action == "accept" and llm_conf >= 0.85 and entry.new_value != "REVIEW_REQUIRED":
+                    if entry.row_idx in corrected_df.index and entry.column in corrected_df.columns:
+                        corrected_df.at[entry.row_idx, entry.column] = entry.new_value
+                    entry.status = "auto_applied"
+                    entry.agent = f"{entry.agent}+GeminiVerifier"
+                    entry.confidence = round(llm_conf, 3)
+                    entry.reason = llm_reason
+                elif action == "reject":
+                    entry.status = "rejected"
+                    entry.agent = f"{entry.agent}+GeminiVerifier"
+                    entry.confidence = round(llm_conf, 3)
+                    entry.reason = llm_reason
+                else:
+                    entry.reason = llm_reason
+                    remaining.append(entry)
+            sess["human_review"] = remaining
+            verifier = VerifierAgent(use_llm=False)
+            sess["avg_after"] = round(float(verifier.score_records(corrected_df, sess["profiles"]).mean()), 4)
+            _save_session_files(session_id, sess)
+        else:
+            sess["llm_warning"] = "Gemini AI is not configured (missing GEMINI_API_KEY in .env). Please review items manually."
+
+    return RedirectResponse(url=f"/session/{session_id}", status_code=303)
+
+
+@app.get("/download/{session_id}/{filename}")
+def download_file(session_id: str, filename: str):
+    if filename not in {"corrected.csv", "change_log.csv", "human_review.csv"}:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    path = os.path.join(OUTPUT_ROOT, session_id, filename)
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="File not found.")
+    return FileResponse(path, media_type="text/csv", filename=filename)

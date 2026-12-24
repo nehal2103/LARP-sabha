@@ -1,4 +1,4 @@
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
@@ -13,6 +13,7 @@ class VerifierAgent:
     def __init__(self, confidence_threshold: float = 0.85, use_llm: bool = True):
         self.confidence_threshold = confidence_threshold
         self.llm_verifier = GeminiVerifier() if use_llm else None
+        self.last_llm_error: Optional[str] = None
 
     def verify_and_apply(
         self,
@@ -65,8 +66,10 @@ class VerifierAgent:
             cleaned_df = cleaned_df.drop(index=[r for r in rows_to_drop if r in cleaned_df.index])
 
         # 2nd-line verification using Gemini LLM for ambiguous fixes
+        self.last_llm_error = None
         if self.llm_verifier and self.llm_verifier.enabled and human_review_queue:
             decisions = self.llm_verifier.review_ambiguous_fixes(raw_df, human_review_queue)
+            self.last_llm_error = self.llm_verifier.last_error
             remaining_queue: List[ChangeLogEntry] = []
             for q_idx, entry in enumerate(human_review_queue):
                 dec = decisions.get(q_idx)

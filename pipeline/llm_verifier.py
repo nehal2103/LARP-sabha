@@ -28,6 +28,7 @@ class GeminiVerifier:
         self.api_key = os.getenv("GEMINI_API_KEY")
         self.enabled = bool(HAS_GENAI and self.api_key)
         self._client = genai.Client(api_key=self.api_key) if self.enabled else None
+        self.last_error: Optional[str] = None
 
     def review_ambiguous_fixes(
         self,
@@ -35,6 +36,7 @@ class GeminiVerifier:
         review_queue: List[ChangeLogEntry],
     ) -> Dict[int, Dict[str, Any]]:
         """Reviews a batch of ambiguous ChangeLogEntry items and returns decisions keyed by queue index."""
+        self.last_error = None
         if not self.enabled or not review_queue:
             return {}
 
@@ -88,6 +90,11 @@ class GeminiVerifier:
                         if isinstance(item, dict) and "id" in item and "decision" in item:
                             decisions[int(item["id"])] = item
             except Exception as e:
-                print(f"[GeminiVerifier] Batch {start} skipped due to error: {e}")
+                err_str = str(e)
+                print(f"[GeminiVerifier] Batch {start} skipped due to error: {err_str}")
+                if "503" in err_str or "UNAVAILABLE" in err_str.upper():
+                    self.last_error = "Gemini AI is temporarily unavailable (503 UNAVAILABLE). Unreviewed items remain in the Human Review queue—please try again later or review them manually."
+                elif not self.last_error:
+                    self.last_error = f"Gemini AI encountered an error: {err_str[:200]}"
 
         return decisions
