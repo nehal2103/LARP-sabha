@@ -190,6 +190,7 @@ $env:TRUSTTRACE_PORT = "8001"; $env:TRUSTTRACE_DB = "engine-dev.db"; .venv\Scrip
 ```
 
 - Run tests with `.venv\Scripts\python -m pytest tests`.
+- The gateway now restarts itself when a file in `gateway/` or `mock_company/` changes. That also resets the mock company data. For demos and timing, add `--no-reload`.
 - `trusttrace.db` and `.env` are shared. Don't delete them or print the keys.
 - After each step, update `docs/chats/status-engine.md`: what works, contract additions, requests to other chats, known gaps.
 

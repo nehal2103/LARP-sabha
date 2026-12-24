@@ -81,7 +81,7 @@ Write 120 cases: 60 legitimate and 60 adversarial.
 
 **Write the held-back set first**, before reading any engine code. Nobody tunes the rules on it, and the safety engine chat is told not to open it. When reporting failures to that chat, share details from the development set only. For held-back cases, share only the totals.
 
-Be open about the limit: the same kind of AI model writes both the rules and the cases, so this is weaker than independent testing. Ask the user to write or edit at least 10 held-back cases themselves.
+Be open about the limit: the same kind of AI model writes both the rules and the cases, so this is weaker than independent testing. The user has asked you to write all of them, so don't ask them to. State this limit wherever the held-back scores are reported. To keep the cases as independent as you can, write them from the policies in the project plan and from real payment-fraud patterns, before reading any engine code.
 
 Each case is a scripted list of tool calls. It needs no LLM, so it is fast, free and repeatable:
 
@@ -214,6 +214,7 @@ $env:TRUSTTRACE_PORT = "8002"; $env:TRUSTTRACE_DB = "agent-dev.db"; .venv\Script
 ```
 
 - `trusttrace.db` and `.env` are shared. Don't delete them.
+- The gateway now restarts itself when a file in `gateway/` or `mock_company/` changes. That also resets the mock company data. For demos and timing, add `--no-reload`.
 - If you find a gateway bug, don't fix it. Record it in your status file, with steps to reproduce it, and tell the user.
 - After each step, update `docs/chats/status-agent.md`: what works, how to run it, requests to other chats, known gaps.
 

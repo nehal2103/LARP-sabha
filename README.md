@@ -11,6 +11,8 @@ python -m venv .venv
 .venv\Scripts\python -m gateway
 ```
 
+The gateway restarts itself when its code changes, which also resets the mock company data. Add `--no-reload` for demos. After editing `.env`, stop it with Ctrl+C and start it again.
+
 Open http://127.0.0.1:8000/docs to try the API. Run the tests with `.venv\Scripts\python -m pytest`.
 
 | Caller | Bearer token |

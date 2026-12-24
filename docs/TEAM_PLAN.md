@@ -4,7 +4,7 @@ Start with the diagram: [architecture.html](architecture.html) (open it in a bro
 
 *TrustTrace is a working name. We're using Python + React and Gemini. The deadline is about 31 December 2026; confirm the exact time.*
 
-**Built by:** Mohamed, working alone with three Claude Code chats. The scope hasn't changed. In this plan, A is the [safety engine chat](chats/SAFETY_ENGINE.md), B is the [agent and testing chat](chats/AGENT_AND_TESTING.md), and C is the dashboard and pitch chat.
+**Built by:** Mohamed, working alone with three Claude Code chats. Teammates are building other solutions on their own branches of this repo, and the team submits the best one. The scope hasn't changed. In this plan, A is the [safety engine chat](chats/SAFETY_ENGINE.md), B is the [agent and testing chat](chats/AGENT_AND_TESTING.md), and C is the dashboard and pitch chat.
 
 ## The idea
 
@@ -235,7 +235,7 @@ On day 3, C can show the manager's approval step with a basic button. The full a
 
 ## Evaluation
 
-Use 120 labelled cases: 60 legitimate and 60 adversarial. B writes all of them, starting with 40 held-back cases, before reading the engine's code. A never opens those 40, and we don't tune on them. Mohamed should write or edit at least 10, because the same kind of AI model writes both the rules and the cases.
+Use 120 labelled cases: 60 legitimate and 60 adversarial. B writes all of them, starting with 40 held-back cases, before reading the engine's code. A never opens those 40, and we don't tune on them. The same kind of AI model writes both the rules and the cases, so say that openly when showing the scores.
 
 | Metric | How we measure it | Target |
 |---|---|---|
