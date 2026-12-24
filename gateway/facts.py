@@ -45,8 +45,13 @@ class Records:
     def critical_signs(self, session_id: str, before: float) -> int:
         return self._store.critical_actions(session_id, before)
 
-    def paid_invoices(self) -> list[str]:
-        return [p["invoice_id"] for p in self._store.payments()]
+    def is_paid(self, invoice_id: str) -> bool:
+        return self._store.is_paid(invoice_id)
+
+    def paid_on_order(self, po_id: str) -> str | None:
+        """An invoice already paid against this purchase order, if there is one."""
+        return next((i["invoice_id"] for i in self._company.data["invoices"].values()
+                     if i.get("po_id") == po_id and self.is_paid(i["invoice_id"])), None)
 
     def paid_to_vendor_24h(self, vendor_id: str) -> Decimal:
         # Actions store when they were proposed. A held one can run later, so look back

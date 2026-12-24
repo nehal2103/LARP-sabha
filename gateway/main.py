@@ -1,4 +1,5 @@
 """HTTP API. Run with: python -m gateway"""
+import logging
 import os
 import secrets
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from mock_company.company import Company
 
+from .checks import CAN_DISABLE
 from .engine import Engine, EngineError
 from .llm_check import MODEL, GeminiReviewer
 from .models import (ActionRequest, ActionView, ApprovalDecision, ApprovalView, AuditView, Decision,
@@ -27,10 +29,17 @@ class Settings:
     llm_check: bool = False
     gemini_key: str = field(default="", repr=False)
     llm_model: str = MODEL
+    # For the benchmark's comparisons only. Set it in Python; never read it from the environment or a request.
+    disabled_checks: frozenset[str] = frozenset()
 
     def __post_init__(self):
         if min(len(self.app_key), len(self.dashboard_key)) < 24 or self.app_key == self.dashboard_key:
             raise RuntimeError("Keys are missing or weak. Run: python -m gateway.make_env")
+        if not isinstance(self.disabled_checks, frozenset) or self.disabled_checks - CAN_DISABLE:
+            raise ValueError(f"disabled_checks must be a frozenset of: {', '.join(sorted(CAN_DISABLE))}")
+        if self.disabled_checks:
+            logging.getLogger("trusttrace").warning("UNSAFE, benchmark only. Checks turned off: %s",
+                                                    ", ".join(sorted(self.disabled_checks)))
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -44,7 +53,8 @@ class Settings:
 def create_app(settings: Settings | None = None, company: Company | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     reviewer = GeminiReviewer(settings.gemini_key, settings.llm_model) if settings.llm_check else None
-    engine = Engine(Store(settings.db_path), company or Company(), settings.approval_seconds, reviewer=reviewer)
+    engine = Engine(Store(settings.db_path), company or Company(), settings.approval_seconds, reviewer=reviewer,
+                    disabled_checks=settings.disabled_checks)
     app = FastAPI(title="TrustTrace gateway")
     bearer = HTTPBearer()
 

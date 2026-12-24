@@ -34,6 +34,7 @@ class Context:
     as_of: float | None = None  # when it was proposed; only earlier history counts
     receipt: list[ReceiptLine] = field(default_factory=list)  # filled in by Money Trail
     account_on_file: str | None = None  # set when a payment names the wrong account
+    disabled: frozenset[str] = frozenset()  # benchmark only; see Settings.disabled_checks
     earlier_signs: int = 0  # critical actions already seen in this session
 
 
@@ -153,14 +154,21 @@ def _level(ctx: Context, findings: list[Finding]) -> Risk:
     return max(levels, key=RISK_ORDER.index)
 
 
+CHECKS = ("intercept", "authorize", "money_trail", "policy", "risk")
+CAN_DISABLE = frozenset(CHECKS) - {"intercept"}  # nothing is safe to run without valid inputs
+
+
 def _run(ctx: Context) -> list[Finding]:
     """Checks 1 to 5. A crash becomes an escalation."""
     findings: list[Finding] = []
-    for check in (intercept, authorize, money_trail, policy, risk):
+    for name in CHECKS:
+        if name in ctx.disabled and name in CAN_DISABLE:
+            continue
+        check = globals()[name]
         try:
             findings += check(ctx)
         except Exception:
-            findings.append(Finding(Verdict.ESCALATE, check.__name__, "check-failed",
+            findings.append(Finding(Verdict.ESCALATE, name, "check-failed",
                                     "This check failed, so a human must decide."))
         if any(f.verdict is Verdict.REJECT for f in findings):
             break

@@ -36,8 +36,9 @@ class Engine:
     """One lock covers every change, so run a single server process."""
 
     def __init__(self, store: Store, company, approval_seconds: int = 900,
-                 policies: PolicyFile | None = None, reviewer: llm_check.GeminiReviewer | None = None):
-        self.reviewer = reviewer
+                 policies: PolicyFile | None = None, reviewer: llm_check.GeminiReviewer | None = None,
+                 disabled_checks: frozenset[str] = frozenset()):
+        self.reviewer, self.disabled_checks = reviewer, disabled_checks
         self.store, self._company = store, company
         self.approval_seconds = approval_seconds
         self.policies = policies or load_policies()
@@ -64,7 +65,8 @@ class Engine:
 
     def _context(self, session, session_id: str, tool: str, args: dict, as_of: float | None = None) -> Context:
         return Context(session["user_id"], session["role"], session["goal"], tool, args,
-                       self.records, self.policies, self.ledger, session_id, as_of)
+                       self.records, self.policies, self.ledger, session_id, as_of,
+                       disabled=self.disabled_checks)
 
     # Actions
     def _earlier(self, session, request: ActionRequest, request_hash: str) -> Decision | None:

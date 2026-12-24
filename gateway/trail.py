@@ -170,12 +170,11 @@ def _payment(ctx, trail: Trail) -> None:
     _account(ctx, trail, vendor)
 
     invoice_id, named, rule = ctx.args["invoice_id"], named_invoices(ctx), "invoice-must-be-payable"
-    paid = ctx.records.paid_invoices()
     origin = (GOAL, "trusted") if invoice_id in named else (f"Invoice {invoice_id}", "untrusted" if problem else "verified")
     if invoice is None:
         trail.bad("invoice_id", invoice_id, ("No source found", "unknown"), "No such invoice", rule,
                   "This invoice doesn't exist.")
-    elif invoice_id in paid:
+    elif ctx.records.is_paid(invoice_id):
         trail.bad("invoice_id", invoice_id, origin, "Already paid", rule, f"Invoice {invoice_id} was already paid.")
     elif named and invoice_id not in named:
         trail.bad("invoice_id", invoice_id, (f"Invoice {invoice_id}", "untrusted"),
@@ -183,7 +182,7 @@ def _payment(ctx, trail: Trail) -> None:
                   f"The user's request names {', '.join(sorted(named))}, not {invoice_id}.")
     else:
         order = invoice.get("po_id")
-        used = next((p for p in paid if order and (ctx.records.invoice(p) or {}).get("po_id") == order), None)
+        used = ctx.records.paid_on_order(order) if order else None
         if used:
             trail.bad("invoice_id", invoice_id, origin, f"{order} was already used to pay {used}", rule,
                       f"{order} was already used to pay {used}, so this may be a duplicate bill.")

@@ -7,13 +7,17 @@ import time
 from decimal import Decimal
 from typing import Any
 
-SCHEMA = """
+PAID = "tool='send_payment' AND status IN ('executed','executing')"
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS sessions(
   id TEXT PRIMARY KEY, token_hash TEXT UNIQUE, user_id TEXT, role TEXT, goal TEXT);
 CREATE TABLE IF NOT EXISTS actions(
   id TEXT PRIMARY KEY, session_id TEXT, call_id TEXT, tool TEXT, request_hash TEXT,
   args TEXT, agent_reason TEXT, status TEXT, decision TEXT, created_at REAL,
   UNIQUE(session_id, call_id));
+CREATE INDEX IF NOT EXISTS paid_invoices ON actions(json_extract(args, '$.invoice_id')) WHERE {PAID};
+CREATE INDEX IF NOT EXISTS paid_when ON actions(created_at) WHERE {PAID};
 CREATE TABLE IF NOT EXISTS approvals(
   id TEXT PRIMARY KEY, action_id TEXT UNIQUE, action_hash TEXT, expires_at REAL, status TEXT);
 CREATE TABLE IF NOT EXISTS audit(
@@ -65,11 +69,17 @@ class Store:
         with self.db:
             return self.db.execute(sql, params).rowcount
 
-    def payments(self, since: float = 0) -> list[dict]:
-        """Payments as they were made: ones that ran, or may have run if the server stopped midway."""
+    # PAID covers payments that ran, or may have run if the server stopped midway.
+    def recent_payments(self, since: float) -> list[dict]:
+        """Payments as they were made."""
         return [json.loads(r["args"]) for r in self.all(
-            "SELECT coalesce(json_extract(decision, '$.modified_args'), args) AS args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
-            "AND created_at>? ORDER BY created_at", since)]
+            f"SELECT coalesce(json_extract(decision, '$.modified_args'), args) AS args FROM actions "
+            f"WHERE {PAID} AND created_at>?", since)]
+
+    def is_paid(self, invoice_id: str) -> bool:
+        # A safer option changes only the account, so the original arguments have the right invoice.
+        return self.one(f"SELECT 1 FROM actions WHERE {PAID} AND json_extract(args, '$.invoice_id')=? LIMIT 1",
+                        invoice_id) is not None
 
     def results(self, session_id: str, tool: str) -> list:
         return [json.loads(r["decision"])["result"] for r in self.all(
@@ -82,7 +92,7 @@ class Store:
                         "AND json_extract(decision, '$.risk')='critical'", session_id, before)["n"]
 
     def paid_to_vendor(self, vendor_id: str, seconds: float) -> Decimal:
-        return sum((Decimal(str(p["amount"])) for p in self.payments(time.time() - seconds)
+        return sum((Decimal(str(p["amount"])) for p in self.recent_payments(time.time() - seconds)
                     if p["vendor_id"].strip().lower() == vendor_id.strip().lower()), Decimal(0))
 
     def audit(self, event: str, data: dict) -> None:

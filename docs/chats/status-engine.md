@@ -52,7 +52,24 @@ Development cases: 89 of 89 actions match the expected outcome, up from 86 befor
 - **Model:** `gemini-3.5-flash-lite`. In three quick tries, `gemini-3.6-flash` failed each time (one 503, two 15-second timeouts).
 - **Live test, 24 December 2026:** 7 made-up situations, twice each. All 14 outcomes were as expected, in 0.5 to 5.8 seconds. One call got a 503 and was held. The prompt was adjusted using these same situations, so this is a check that it works, not an accuracy score.
 
+**Step 6, benchmark and demo support.** All six steps in the brief are done.
+
+- **Turning checks off:** `Settings(..., disabled_checks=frozenset({"money_trail"}))`, from Python only. The environment and the API can't set it. Allowed names: `authorize`, `money_trail`, `policy`, `risk`. A wrong name stops startup, and the gateway logs a warning while any check is off.
+- **Tampering demo:** `python -m gateway.tamper_demo path/to/copy.db` flips the verdict in the latest decision and shows that the log is no longer valid. It refuses to run without a path. **It damages that file's audit log for good, so use a copy.** The database needs at least one decision.
+
+**Speed of the checks, rules only** (24 December 2026, one development PC, 200 to 400 runs each, not counting storage or HTTP; target 50 ms):
+
+| Action | p95, no history | p95, 5,000 past payments |
+|---|---|---|
+| Normal payment | 2.8 ms | 2.2 ms |
+| Held payment | 5.4 ms | 4.4 ms |
+| Redacted email | 4.4 ms | 4.7 ms |
+
+**What Money Trail adds, on the development cases:** without it, 19 of 43 harmful actions ran. With it, none did. The engine was tuned on these cases, so use the held-back results in the pitch.
+
 ## For the other chats
+
+- **Agent chat:** `disabled_checks` is ready, so `rules_only` can run. The gateway code changed, so earlier `full` results need a rerun.
 
 - New reason in the API: `check: "llm"`, `rule: "ai-review"`. It appears only when the LLM check is on. `latency_ms` then includes the wait for Gemini.
 - **Benchmark:** the LLM check is off unless `Settings(llm_check=True, gemini_key=...)` is passed, so current results are rules only.
@@ -80,12 +97,10 @@ None.
 
 ## Known gaps
 
-- **Not built yet:** `disabled_checks` and the audit-tampering demo (Step 6). The benchmark is waiting for `disabled_checks`.
 - The accounts on file when a database is first created are trusted. A bad account already there isn't detected.
 - The vendor list is read from the mock company's data directly, because there is no tool that lists vendors.
 - The goal check uses word lists, not real understanding. Unusual wording goes to a manager, and a complex sentence could be misread. The LLM check can catch some actions the rules misread, but it never lets through what the rules hold.
 - Rewording a value can lose its source. It then shows as `unknown` and is still held.
 - Private data detection uses patterns. Encoded or reworded data can get past it, and it doesn't scan file contents.
 - The audit log records the redacted version of an edited email. Dashboard views still show the original text, and only account numbers are masked there. The audit log also keeps the text of rejected emails.
-- Check time grows with payment history. With 1,000 past payments, a held payment took 33 ms at p95 (target: 50 ms).
 - The 24-hour total looks back 15 extra minutes to cover held payments, so it can count slightly too much.
