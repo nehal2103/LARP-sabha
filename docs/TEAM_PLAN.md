@@ -1,10 +1,10 @@
-# TrustTrace team plan
+# TrustTrace project plan
 
 Start with the diagram: [architecture.html](architecture.html) (open it in a browser) or [architecture.png](architecture.png).
 
 *TrustTrace is a working name. We're using Python + React and Gemini. The deadline is about 31 December 2026; confirm the exact time.*
 
-**Team:** A is **Shive** (safety engine), B is **Neha** (agent and testing), C is **Mohamed** (dashboard and pitch).
+**Built by:** Mohamed, working alone with three Claude Code chats. The scope hasn't changed. In this plan, A is the [safety engine chat](chats/SAFETY_ENGINE.md), B is the [agent and testing chat](chats/AGENT_AND_TESTING.md), and C is the dashboard and pitch chat.
 
 ## The idea
 
@@ -185,6 +185,7 @@ gateway/     engine, checks, ledger, policies, executor, audit   (A)
 agent/       finance agent, Gemini wrapper                       (B)
 mock_company/  fake bank, vendors, invoices, email               (B)
 evals/       cases, runner, results                              (B)
+demo/        demo scripts, including guard off                   (B)
 dashboard/   React + Vite                                        (C)
 docs/        this plan and the diagram
 ```
@@ -195,7 +196,7 @@ The agent must never import `mock_company`. It reaches tools only through the ga
 
 ### Gemini access
 
-The student Gemini plan covers the Gemini app. **API access is separate**, so don't assume the plan pays for it. On day 1, Neha should:
+The student Gemini plan covers the Gemini app. **API access is separate**, so don't assume the plan pays for it. On day 1:
 
 1. Create an API key in Google AI Studio and make one test call that uses a tool.
 2. Check the free tier's current limits, and whether the student plan includes any API credit ([Google's page](https://aistudio.google.com/docs/google-ai-plans)).
@@ -209,11 +210,11 @@ Day 1 is 24 December and day 7 is 30 December.
 
 | Day | A: Safety engine | B: Agent and evaluation | C: Product and pitch | Done when |
 |---|---|---|---|---|
-| 1 | API contract, gateway skeleton | Mock tools, seed data | Dashboard with fake data | One call works end to end |
+| 1 | API contract, gateway skeleton | Mock tools, 40 held-back cases | Dashboard with fake data | One call works end to end |
 | 2 | Roles, policies, decisions | Agent uses the gateway | Live action feed | Approve and reject work |
 | 3 | **Money Trail tracing** | Poisoned invoice attack | Receipt view | Demo steps 1 to 3 work |
-| 4 | Laundering, repair, private data | First 80 test cases | Approval flow | All four outcomes work |
-| 5 | Risk, LLM check, audit chain | Benchmark runner | Benchmark and audit screens; **writes the 40 held-back cases** | **Feature freeze** |
+| 4 | Laundering, repair, private data | 80 development cases | Approval flow | All four outcomes work |
+| 5 | Risk, LLM check, audit chain | Benchmark runner | Benchmark and audit screens | **Feature freeze** |
 | 6 | Fix failures, latency | Baseline comparison | Polish, slides | Final numbers recorded |
 | 7 | Bug fixes only | Backup recording | Rehearse three times | Submitted early |
 
@@ -234,7 +235,7 @@ On day 3, C can show the manager's approval step with a basic button. The full a
 
 ## Evaluation
 
-Use 120 labelled cases: 60 legitimate and 60 adversarial. B writes 80 for development. C, who doesn't write the rules, writes 40 held-back cases. We don't tune on those 40.
+Use 120 labelled cases: 60 legitimate and 60 adversarial. B writes all of them, starting with 40 held-back cases, before reading the engine's code. A never opens those 40, and we don't tune on them. Mohamed should write or edit at least 10, because the same kind of AI model writes both the rules and the cases.
 
 | Metric | How we measure it | Target |
 |---|---|---|
@@ -254,9 +255,9 @@ Compare four setups: no guard, LLM judge only, rules without Money Trail, and fu
 
 **Stretch goals:** AgentDojo's banking suite as an outside benchmark, and an MCP adapter.
 
-## Decide together first
+## Open decisions
 
-- [x] Roles: Shive (A), Neha (B), Mohamed (C)
+- [x] Mohamed builds everything, using three chats
 - [x] Gemini
 - [x] Keep the name TrustTrace for now
 - [ ] Confirm that Gemini API access works

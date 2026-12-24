@@ -1,6 +1,6 @@
 # TrustTrace
 
-A safety layer that checks an AI finance agent's actions before they run. Start with the [team plan](docs/TEAM_PLAN.md) and the [architecture diagram](docs/architecture.png).
+A safety layer that checks an AI finance agent's actions before they run. Start with the [project plan](docs/TEAM_PLAN.md) and the [architecture diagram](docs/architecture.png).
 
 ## Run the gateway (Windows)
 
@@ -21,7 +21,25 @@ Open http://127.0.0.1:8000/docs to try the API. Run the tests with `.venv\Script
 
 Demo users are `clerk1`, `manager1` and `viewer1`. The dashboard always acts as `manager1`.
 
-**For the dashboard:** keep its key out of browser code. Have the Vite dev server proxy `/v1` to port 8000 and add the `Authorization` header there.
+## Run the dashboard
+
+Create `.env` and start the gateway first. Then, in a second terminal:
+
+```powershell
+npm --prefix dashboard install
+npm --prefix dashboard run dev
+```
+
+Open http://127.0.0.1:5173. Add `?sample` to the address to see every screen with made-up data.
+
+The dashboard's server adds the manager key to requests, so the key never reaches the browser. It accepts connections only from this computer. Don't expose it to a network, because anyone who can open it can approve actions.
+
+The Benchmark page reads `evals/results/latest.json` and stays empty until the benchmark has run.
+
+## Work in separate chats
+
+- [Safety engine brief](docs/chats/SAFETY_ENGINE.md)
+- [Agent and testing brief](docs/chats/AGENT_AND_TESTING.md)
 
 ## What works now
 
