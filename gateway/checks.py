@@ -1,7 +1,6 @@
 """The six checks. Each one returns findings; the strictest verdict wins.
 
-Check 3 is a placeholder. Until it is built, every action with side effects goes
-to a human, so an unfinished check can never let a payment through.
+If a check crashes, the action goes to a human, so a bug can never let a payment through.
 """
 from dataclasses import dataclass, field
 from typing import Any
@@ -9,9 +8,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from . import facts, private_data
+from .ledger import Ledger
 from .models import ProposedAction, Reason, ReceiptLine, Risk, Verdict
 from .policies import MissingFact, PolicyFile
 from .tools import ROLE_TOOLS, TOOLS
+from .trail import follow
 
 STRICTNESS = [Verdict.APPROVE, Verdict.MODIFY, Verdict.ESCALATE, Verdict.REJECT]
 RISK_ORDER = list(Risk)
@@ -26,6 +27,9 @@ class Context:
     args: dict[str, Any]
     records: facts.Records
     policies: PolicyFile
+    ledger: Ledger | None = None
+    session_id: str = ""
+    receipt: list[ReceiptLine] = field(default_factory=list)  # filled in by Money Trail
 
 
 @dataclass
@@ -68,15 +72,12 @@ def authorize(ctx: Context) -> list[Finding]:
     return []
 
 
-def _not_built(ctx: Context, check: str, label: str) -> list[Finding]:
+def money_trail(ctx: Context) -> list[Finding]:
     if not TOOLS[ctx.tool].side_effect:
         return []
-    return [Finding(Verdict.ESCALATE, check, "not-built-yet",
-                    f"The {label} check isn't built yet, so a human must decide.")]
-
-
-def money_trail(ctx: Context) -> list[Finding]:
-    return _not_built(ctx, "money_trail", "Money Trail")  # TODO day 3
+    trail = follow(ctx)
+    ctx.receipt = trail.lines
+    return [Finding(Verdict.ESCALATE, "money_trail", p.rule, p.message, p.risk) for p in trail.problems]
 
 
 def policy(ctx: Context) -> list[Finding]:
@@ -115,4 +116,5 @@ def evaluate(ctx: Context) -> Outcome:
     # Check 6, decide.
     verdict = max([Verdict.APPROVE] + [f.verdict for f in findings], key=STRICTNESS.index)
     return Outcome(verdict, max(risks, key=RISK_ORDER.index),
-                   [Reason(check=f.check, rule=f.rule, message=f.message) for f in findings])
+                   [Reason(check=f.check, rule=f.rule, message=f.message) for f in findings],
+                   ctx.receipt)

@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS approvals(
   id TEXT PRIMARY KEY, action_id TEXT UNIQUE, action_hash TEXT, expires_at REAL, status TEXT);
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY, ts REAL, event TEXT, data TEXT, prev_hash TEXT, hash TEXT);
+CREATE TABLE IF NOT EXISTS sources(
+  id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, value TEXT, source TEXT, trust TEXT,
+  belongs_to TEXT, derived_from TEXT, endorsed_by TEXT, created_at REAL);
+CREATE INDEX IF NOT EXISTS sources_by_value ON sources(type, value);
+CREATE TABLE IF NOT EXISTS vendor_accounts(
+  vendor_id TEXT, account TEXT, trust TEXT, source TEXT, endorsed_by TEXT, changed_at REAL,
+  PRIMARY KEY(vendor_id, account));
 """
 
 
@@ -58,12 +65,14 @@ class Store:
         with self.db:
             return self.db.execute(sql, params).rowcount
 
+    def payments(self, since: float = 0) -> list[dict]:
+        """Payments that ran, or may have run if the server stopped midway."""
+        return [json.loads(r["args"]) for r in self.all(
+            "SELECT args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
+            "AND created_at>? ORDER BY created_at", since)]
+
     def paid_to_vendor(self, vendor_id: str, seconds: float) -> Decimal:
-        """Total of recent payments that ran, or may have run if the server stopped midway."""
-        rows = self.all("SELECT args FROM actions WHERE tool='send_payment' AND status IN ('executed','executing') "
-                        "AND created_at>?", time.time() - seconds)
-        payments = [json.loads(r["args"]) for r in rows]
-        return sum((Decimal(str(p["amount"])) for p in payments
+        return sum((Decimal(str(p["amount"])) for p in self.payments(time.time() - seconds)
                     if p["vendor_id"].strip().lower() == vendor_id.strip().lower()), Decimal(0))
 
     def audit(self, event: str, data: dict) -> None:

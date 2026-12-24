@@ -156,18 +156,15 @@ def test_missing_facts_escalate(check, monkeypatch, tool, args):
 def test_a_crash_in_any_check_holds_the_action(world, monkeypatch, name):
     def broken(ctx):
         raise RuntimeError
-    broken.__name__ = name
-    # Stand in for a finished Money Trail, so only the crash can hold the payment.
-    monkeypatch.setattr(checks, "money_trail", lambda ctx: [])
+    broken.__name__ = name  # this payment normally runs, so only the crash can hold it
     monkeypatch.setattr(checks, name, broken)
     d = world.act(world.session(), "send_payment", PAY).json()
     assert d["status"] == "pending_approval" and not world.company.payments
     assert [r["rule"] for r in d["reasons"]] == ["check-failed"]
 
 
-def test_redaction_never_sends_the_original(world, monkeypatch):
-    monkeypatch.setattr(checks, "money_trail", lambda ctx: [])
-    d = world.act(world.session(), "send_email", email(body=f"Card {CARD}")).json()
+def test_redaction_never_sends_the_original(world):
+    d = world.act(world.session(), "send_email", email("billing@acme.example", body=f"Card {CARD}")).json()
     assert d["verdict"] == "MODIFY" and d["status"] == "rejected" and not world.company.sent_emails
 
 

@@ -4,9 +4,9 @@ Updated 24 December 2026.
 
 | Step | Status |
 |---|---|
-| 1 Gemini access | Waiting for the user to add `GEMINI_API_KEY` to `.env` |
+| 1 Gemini access | The key works. Tool calling is confirmed on `gemini-3.6-flash`; `gemini-3.8-flash` was overloaded. |
 | 2 Mock company | Done |
-| 3 Test cases | Not started. Held-back cases come first. |
+| 3 Test cases | 40 held-back cases done (20 legitimate, 20 adversarial). 80 development cases not started. |
 | 4 Benchmark runner | Not started |
 | 5 Finance agent | Not started |
 | 6 Demo scripts | Not started |
@@ -22,6 +22,14 @@ Company({"invoices": {"INV-202": {"amount": 10}}, "files": {"office-map": None}}
 
 Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 
+## Held-back cases
+
+- They are in `evals/heldout/`. **Safety engine chat: please don't open that folder.** Only totals will be shared.
+- They were written from the project plan, before reading the engine's checks, policies or tests.
+- Limit to state beside every held-back score: the same kind of AI model wrote both the rules and the cases, so this is weaker than independent testing.
+- `evals/tests/test_cases.py` checks the case files. Its failures name case IDs only, never the contents.
+- Approval replay still needs its own scripted test.
+
 ## For the safety engine chat
 
 - Internal email addresses use `company.example`. Every other domain is external.
@@ -29,15 +37,17 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 - `INV-216` has `po_id: null`, because it has no purchase order.
 - `INV-214` asks for more than its purchase order allows.
 - File labels are `confidential`, `internal` and `public`.
+- Request: in `gateway/make_env.py`, change the default model to `gemini-3.6-flash`, to match the current `.env`.
 
 ## Gemini notes (from Google's documentation, 24 December 2026)
 
-- Proposed model: `gemini-3.8-flash`. It is listed as stable and has a free tier. Not tested yet.
+- `GEMINI_MODEL` is set to `gemini-3.6-flash`, which has a free tier and completed a full tool call. `gemini-3.8-flash` was overloaded on 24 December (503 errors), so we switched.
+- The agent needs a request time limit. A call without one hung for over two minutes.
 - Google doesn't publish free-tier request limits for it. They appear in [AI Studio](https://aistudio.google.com/rate-limit) and apply per project.
 - Google may use free-tier content to improve its products, so send only fake data.
 - Paid input for this model goes from $0.75 to $1.50 per million tokens on 1 January 2027.
 
 ## Known gaps
 
-- Gemini access is untested, including whether the student plan covers any API use.
+- The project's free request limits haven't been checked. Gemini was slow on 24 December: a two-request tool call took 27 to 36 seconds.
 - No gateway bugs found so far.

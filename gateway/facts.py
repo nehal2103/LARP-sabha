@@ -20,6 +20,27 @@ class Records:
     def file_label(self, file_id: str) -> str:
         return self._company.read_file(file_id)["label"].strip().lower()
 
+    def _find(self, tool: str, key: str) -> dict | None:
+        try:
+            return getattr(self._company, tool)(key)
+        except LookupError:
+            return None
+
+    def vendors(self) -> list[dict]:
+        return [dict(v) for v in self._company.data["vendors"].values()]
+
+    def vendor(self, vendor_id: str) -> dict | None:
+        return self._find("get_vendor", vendor_id)
+
+    def invoice(self, invoice_id: str) -> dict | None:
+        return self._find("read_invoice", invoice_id)
+
+    def purchase_order(self, po_id: str) -> dict | None:
+        return self._find("get_purchase_order", po_id)
+
+    def paid_invoices(self) -> list[str]:
+        return [p["invoice_id"] for p in self._store.payments()]
+
     def paid_to_vendor_24h(self, vendor_id: str) -> Decimal:
         # Actions store when they were proposed. A held one can run later, so look back
         # by the approval time as well. This can count slightly too much, never too little.

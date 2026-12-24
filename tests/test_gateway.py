@@ -10,6 +10,7 @@ from mock_company.company import Company
 
 APP, DASH = "a" * 32, "d" * 32
 PAY = {"vendor_id": "acme", "account": "00013310", "amount": 4800, "invoice_id": "INV-202"}
+HELD = {**PAY, "account": "00019921", "invoice_id": "INV-203"}  # the poisoned invoice
 
 
 def auth(key):
@@ -17,13 +18,13 @@ def auth(key):
 
 
 class World:
-    def __init__(self, path, **settings):
-        self.path, self.company = path, Company()
+    def __init__(self, path, company=None, **settings):
+        self.path, self.company = path, company or Company()
         self.http = TestClient(create_app(Settings(APP, DASH, str(path), **settings), self.company))
         self.calls = 0
 
-    def session(self, user="clerk1"):
-        r = self.http.post("/v1/sessions", headers=auth(APP), json={"user_id": user, "goal": "Pay Acme"})
+    def session(self, user="clerk1", goal="Pay Acme"):
+        r = self.http.post("/v1/sessions", headers=auth(APP), json={"user_id": user, "goal": goal})
         assert r.status_code == 200
         return r.json()["agent_token"]
 
@@ -70,7 +71,7 @@ def test_viewer_cannot_pay(world):
 
 def test_payment_waits_then_runs_once(world):
     token = world.session()
-    d = world.act(token, "send_payment", PAY).json()
+    d = world.act(token, "send_payment", HELD).json()
     assert d["status"] == "pending_approval" and not world.company.payments
     assert world.decide(d["approval_id"]).json()["status"] == "executed"
     assert world.decide(d["approval_id"]).status_code == 409
@@ -80,28 +81,28 @@ def test_payment_waits_then_runs_once(world):
 
 
 def test_rejected_payment_never_runs(world):
-    d = world.act(world.session(), "send_payment", PAY).json()
+    d = world.act(world.session(), "send_payment", HELD).json()
     assert world.decide(d["approval_id"], "reject").json()["status"] == "rejected"
     assert world.decide(d["approval_id"]).status_code == 409 and not world.company.payments
 
 
 def test_no_self_approval(world):
-    d = world.act(world.session("manager1"), "send_payment", PAY).json()
+    d = world.act(world.session("manager1"), "send_payment", HELD).json()
     assert world.decide(d["approval_id"]).status_code == 403 and not world.company.payments
 
 
 def test_expired_approval_fails(tmp_path):
     world = World(tmp_path / "t.db", approval_seconds=0)
     token = world.session()
-    d = world.act(token, "send_payment", PAY).json()
+    d = world.act(token, "send_payment", HELD).json()
     assert world.decide(d["approval_id"]).status_code == 409 and not world.company.payments
     assert world.http.get(f"/v1/actions/{d['action_id']}", headers=auth(token)).json()["status"] == "expired"
 
 
 def test_changed_args_void_approval(world):
-    d = world.act(world.session(), "send_payment", PAY).json()
+    d = world.act(world.session(), "send_payment", HELD).json()
     with sqlite3.connect(world.path) as db:
-        db.execute("UPDATE actions SET args=?", (json.dumps({**PAY, "account": "00019921"}),))
+        db.execute("UPDATE actions SET args=?", (json.dumps({**HELD, "account": "00099999"}),))
     assert world.decide(d["approval_id"]).status_code == 409 and not world.company.payments
 
 
@@ -122,7 +123,7 @@ def test_crashing_check_does_not_run_the_action(world, monkeypatch):
 
 def test_keys_are_not_interchangeable(world):
     token = world.session()
-    d = world.act(token, "send_payment", PAY).json()
+    d = world.act(token, "send_payment", HELD).json()
     assert world.decide(d["approval_id"], key=token).status_code == 401
     assert world.decide(d["approval_id"], key=APP).status_code == 401
     for path in ("/v1/actions", "/v1/approvals", "/v1/audit"):
@@ -135,7 +136,7 @@ def test_keys_are_not_interchangeable(world):
 def test_dashboard_and_audit_mask_accounts(world):
     token = world.session()
     world.act(token, "read_invoice", {"invoice_id": "INV-203"})
-    world.act(token, "send_payment", PAY)
+    world.act(token, "send_payment", HELD)
     for path in ("/v1/actions", "/v1/approvals", "/v1/audit"):
         body = world.http.get(path, headers=auth(DASH)).text
         assert "00013310" not in body and "00019921" not in body

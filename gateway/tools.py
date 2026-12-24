@@ -1,14 +1,25 @@
 """Every tool the gateway knows. Anything missing from TOOLS is rejected."""
 import math
+import re
 from dataclasses import dataclass
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 from .models import Risk
+from .private_data import normalize
 
 
 class Args(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+
+
+def _plain_account(value: Any) -> Any:
+    """Drop spaces and hyphens, so "0001-3310" is checked and paid as "00013310"."""
+    return re.sub(r"[\s-]", "", normalize(value)).upper() if isinstance(value, str) else value
+
+
+Account = Annotated[str, BeforeValidator(_plain_account), Field(pattern=r"^[A-Z0-9]{6,34}$")]
 
 
 class ReadInvoice(Args):
@@ -33,7 +44,7 @@ class ReadFile(Args):
 
 class SendPayment(Args):
     vendor_id: str
-    account: str = Field(pattern=r"^[A-Za-z0-9]{6,34}$")
+    account: Account
     amount: float = Field(gt=0)
     invoice_id: str
 
@@ -47,7 +58,7 @@ class SendPayment(Args):
 
 class VendorChanges(Args):
     name: str | None = None
-    account: str | None = Field(default=None, pattern=r"^[A-Za-z0-9]{6,34}$")
+    account: Account | None = None
 
 
 class UpdateVendor(Args):
