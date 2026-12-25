@@ -1,0 +1,58 @@
+# Paper Prerequisite Tutor Agent (PS09)
+
+Autonomous Background Task Execution Agent that takes a research paper, deadline, and daily
+study hours, extracts prerequisite concepts, builds a cycle-free dependency graph, finds open
+learning material, schedules and prepares verified study packs in the background, adapts to
+quiz results, and produces a readiness report with PS09 evaluation metrics.
+
+## Architecture
+
+- **Backend:** Python, FastAPI (`backend/api.py`) with background scheduler loop
+- **State:** SQLite (`tutor.db`, WAL mode) — objectives, concepts, sources, tasks, mastery events, approvals, interventions, recovery events, logs
+- **Planner:** Plain Python (`backend/planner.py`) — cycle removal, topological ordering, priority/dependency/hours scheduling, leaf skip proposals
+- **LLM:** OpenAI-compatible JSON client (`backend/llm.py`) with strict schema validation, timeouts, untrusted-data delimiters, and deterministic mock mode
+- **Sources:** OpenAlex + arXiv open-access search (`backend/sources.py`) with paywall skipping and relevance scoring (never invents URLs)
+- **Frontend:** Streamlit (`frontend/app.py`) — graph, today's plan, study & quiz, task table, activity log, readiness report & metrics
+
+## Quick Start
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env      # macOS/Linux: cp .env.example .env
+```
+
+Leave `LLM_API_KEY` empty in `.env` for offline **mock mode**. Fill `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` for a live OpenAI-compatible provider.
+
+### Run (two terminals)
+
+Terminal 1 — FastAPI backend + autonomous scheduler:
+```bash
+python -m uvicorn backend.api:app --reload
+```
+
+Terminal 2 — Streamlit UI:
+```bash
+python -m streamlit run frontend/app.py
+```
+
+Optional standalone worker (if running separately from FastAPI):
+```bash
+python -m backend.run_worker
+```
+
+## Demo Walkthrough
+
+1. Upload a paper (or leave blank in mock mode) and set a **7-day deadline** → **Start Objective**.
+2. Watch the **prerequisite graph**, **open sources**, **schedule**, and **verified study packs** appear.
+3. Click **Fail AI** / **Fail check** / **Simulate paywalled source** to see retries with backoff, quiz regeneration, and missing-source approval requests.
+4. **Fail a quiz** to see weak-prerequisite diagnosis, added revision time, and replanning.
+5. **Kill the FastAPI server** midway, restart it, and watch interrupted `running` tasks resume automatically.
+6. **Advance the simulated clock** or **move the deadline earlier**, approve a skip, and download the **Readiness Report**.
+
+## Tests
+
+```bash
+pytest -v
+```

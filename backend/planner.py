@@ -1,0 +1,182 @@
+"""Plain-code prerequisite graph builder, cycle remover, and schedule planner."""
+
+from __future__ import annotations
+
+import heapq
+from typing import Any
+
+from backend.config import PASS_THRESHOLD
+
+
+def build_graph(raw_concepts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+    """Normalize concepts, remove prerequisite cycles, and return topological order.
+
+    Returns:
+        (ordered_concepts, removed_edges) where each removed edge is (prereq, concept).
+    """
+    by_key: dict[str, dict[str, Any]] = {}
+    order_keys: list[str] = []
+    for idx, raw in enumerate(raw_concepts):
+        name = raw["name"].strip()
+        key = name.lower()
+        if not name or key in by_key:
+            continue
+        by_key[key] = {
+            "name": name,
+            "key": key,
+            "orig_pos": idx,
+            "raw_prereqs": list(raw.get("prereqs", [])),
+            "importance": max(1, min(5, int(raw.get("importance", 3)))),
+            "hours": round(max(0.5, min(8.0, float(raw.get("hours", 2.0)))), 2),
+        }
+        order_keys.append(key)
+
+    # Resolve prerequisites case-insensitively and drop unknown / self references
+    prereqs_map: dict[str, list[str]] = {}
+    for key in order_keys:
+        seen: set[str] = set()
+        resolved: list[str] = []
+        for p in by_key[key]["raw_prereqs"]:
+            pk = p.strip().lower()
+            if pk in by_key and pk != key and pk not in seen:
+                seen.add(pk)
+                resolved.append(pk)
+        prereqs_map[key] = resolved
+
+    # Detect and break cycles via DFS (0=unvisited, 1=visiting, 2=done)
+    # Edges go prereq -> concept; visiting from concept toward prereqs also finds exact cycles.
+    state: dict[str, int] = {k: 0 for k in order_keys}
+    removed_edges: list[tuple[str, str]] = []
+
+    def dfs(node: str) -> None:
+        state[node] = 1
+        kept: list[str] = []
+        for prereq in prereqs_map[node]:
+            if state[prereq] == 1:
+                removed_edges.append((by_key[prereq]["name"], by_key[node]["name"]))
+                continue
+            if state[prereq] == 0:
+                dfs(prereq)
+            kept.append(prereq)
+        prereqs_map[node] = kept
+        state[node] = 2
+
+    for key in order_keys:
+        if state[key] == 0:
+            dfs(key)
+
+    # Kahn's topological sort prioritized by higher importance, then original position
+    dependents: dict[str, list[str]] = {k: [] for k in order_keys}
+    indeg: dict[str, int] = {k: len(prereqs_map[k]) for k in order_keys}
+    for node, plist in prereqs_map.items():
+        for p in plist:
+            dependents[p].append(node)
+
+    heap: list[tuple[int, int, str]] = [
+        (-by_key[k]["importance"], by_key[k]["orig_pos"], k) for k in order_keys if indeg[k] == 0
+    ]
+    heapq.heapify(heap)
+
+    ordered: list[dict[str, Any]] = []
+    while heap:
+        _, _, key = heapq.heappop(heap)
+        item = by_key[key]
+        ordered.append(
+            {
+                "name": item["name"],
+                "prereqs": [by_key[p]["name"] for p in prereqs_map[key]],
+                "importance": item["importance"],
+                "hours": item["hours"],
+            }
+        )
+        for dep in dependents[key]:
+            indeg[dep] -= 1
+            if indeg[dep] == 0:
+                heapq.heappush(heap, (-by_key[dep]["importance"], by_key[dep]["orig_pos"], dep))
+
+    return ordered, removed_edges
+
+
+def compute_schedule(
+    concepts: list[dict[str, Any]],
+    current_day: int,
+    deadline_day: int,
+    hours_per_day: float,
+    pass_threshold: float = PASS_THRESHOLD,
+) -> dict[str, Any]:
+    """Assign due days respecting dependencies, importance, and available hours.
+
+    Returns:
+        {
+          "due_days": {concept_name: due_day},
+          "shortfall_hours": float,
+          "total_remaining_hours": float,
+          "capacity_hours": float,
+          "skip_proposal": concept_name | None,
+        }
+    """
+    hpd = max(0.25, float(hours_per_day))
+    remaining_days = max(0, int(deadline_day) - int(current_day))
+    capacity = round(remaining_days * hpd, 2)
+    last_study_day = max(current_day, deadline_day - 1)
+
+    active = [c for c in concepts if not c["skipped"]]
+    todo = [c for c in active if c["mastery"] < pass_threshold]
+
+    # Ensure concepts are processed in prerequisite order
+    todo_by_name = {c["name"]: c for c in todo}
+    due_days: dict[str, int] = {}
+    used_hours = 0.0
+
+    for c in todo:
+        used_hours += float(c["hours"])
+        # Day index based on cumulative study hours
+        raw_due = current_day + int(max(used_hours - 1e-6, 0.0) // hpd)
+        # Never schedule before any unfinished prerequisite
+        for p in c["prereqs"]:
+            if p in todo_by_name and p in due_days:
+                raw_due = max(raw_due, due_days[p])
+        due_days[c["name"]] = min(raw_due, last_study_day)
+
+    shortfall = round(max(0.0, used_hours - capacity), 2)
+    skip_proposal: str | None = None
+    if shortfall > 0:
+        needed_by_others = {p for c in active for p in c["prereqs"]}
+        leaves = [c for c in todo if c["name"] not in needed_by_others]
+        if leaves:
+            # Lowest importance first, then highest hours saved, then latest position
+            candidate = min(leaves, key=lambda c: (int(c["importance"]), -float(c["hours"]), -int(c["pos"])))
+            skip_proposal = candidate["name"]
+
+    return {
+        "due_days": due_days,
+        "shortfall_hours": shortfall,
+        "total_remaining_hours": round(used_hours, 2),
+        "capacity_hours": capacity,
+        "skip_proposal": skip_proposal,
+    }
+
+
+def check_scheduling_correctness(tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Verify completed/running tasks respected their prerequisite task dependencies."""
+    by_id = {t["id"]: t for t in tasks}
+    checked = 0
+    violations: list[dict[str, Any]] = []
+    for t in tasks:
+        if t["status"] not in ("done", "running"):
+            continue
+        checked += 1
+        for dep_id in t.get("deps", []):
+            dep = by_id.get(dep_id)
+            if dep is None:
+                violations.append({"task_id": t["id"], "dep_id": dep_id, "reason": "missing dependency"})
+            elif dep["status"] not in ("done", "skipped"):
+                violations.append(
+                    {
+                        "task_id": t["id"],
+                        "dep_id": dep_id,
+                        "reason": f"dependency status is {dep['status']}",
+                    }
+                )
+    rate = 1.0 if checked == 0 else round((checked - len({v["task_id"] for v in violations})) / checked, 3)
+    return {"checked": checked, "violations": violations, "rate": rate}
