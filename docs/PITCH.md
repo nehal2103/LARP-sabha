@@ -48,7 +48,7 @@ The demo buttons work without the internet, but the slides need it. Export a PDF
 Better models are fooled less often, but one mistake can move real money. In our own test, Gemini ignored a fake invoice and then tried to send the payroll file. TrustTrace doesn't depend on the agent getting it right.
 
 **Why not let Gemini judge each action?**
-We tried it on a small sample of 14 cases and gave it our full rules. Gemini stopped 7 of 8 harmful actions, and TrustTrace stopped 8 of 8. Both matched policy on 15 of 16 decisions. TrustTrace sent one low-risk action to a person that Gemini let through. That is too close to say we are more accurate. Our advantages are speed (2.3 milliseconds against about 21 seconds on the free tier), no cost per decision, and the same answer every time.
+We tried it on a small sample of 14 cases and gave it our full rules. Gemini stopped 7 of 8 harmful actions, and TrustTrace stopped 8 of 8. Both matched policy on 15 of 16 decisions. TrustTrace sent one low-risk action to a person that Gemini let through. That is too close to say we are more accurate. Our advantages are speed (2.7 milliseconds against about 21 seconds on the free tier), no cost per decision, and the same answer every time.
 
 **Can the agent go around TrustTrace?**
 Not in our design. The agent has no keys to the bank, vendor records or email. Only TrustTrace does. In a real company, those keys must be kept away from the agent too.
@@ -66,7 +66,7 @@ That's why normal payments go straight through. In our 40 held-back cases, 1 of 
 No. Fixed rules decide. An optional AI check can make a decision stricter, never looser. It is off in the demo and in our measured results.
 
 **How fast is it?**
-95% of decisions took 4.7 milliseconds or less in our benchmark. That covers the checks only, not network time.
+Typically under 3 milliseconds. 95% of decisions took 13.7 milliseconds or less in our benchmark. That covers the checks only, not network time.
 
 **How do we know the tests are fair?**
 The rules weren't tuned on the 40 held-back cases. But the same kind of AI model wrote both the rules and the cases, so independent testing is the next step.

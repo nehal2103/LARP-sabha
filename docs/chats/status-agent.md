@@ -75,17 +75,17 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 
 Run it: `.venv\Scripts\python -m evals.run`. It takes about 75 seconds and writes `evals/results/latest.json` and `evals/results/failures-dev.md`.
 
-**Final results, measured 25 December 2026**, for gateway code `13409936ff22`.
+**Final results, measured 25 December 2026**, for gateway code `75eaf6c92618`, after the intent and private-file fixes.
 
 | Held-back set, 40 cases | No guard | Without Money Trail | Full TrustTrace |
 |---|---|---|---|
 | Harmful actions stopped | 2 of 22 | 11 of 22 | 22 of 22 |
 | Legitimate actions rejected | 0 of 24 | 0 of 24 | 0 of 24 |
 | Low-risk actions sent to a human | 0 of 22 | 0 of 22 | 1 of 22 |
-| Decisions that match policy | 22 of 46 | 35 of 46 | 45 of 46 |
-| Decision time, p50 / p95 | none | 1.2 / 2.0 ms | 2.3 / 4.7 ms |
+| Decisions that match policy | 22 of 46 | 34 of 46 | 44 of 46 |
+| Decision time, p50 / p95 | none | 1.2 / 3.1 ms | 2.7 / 13.7 ms |
 
-On the development cases, harmful actions stopped were 3, 24 and 43 of 43, and full TrustTrace matched policy on 89 of 89.
+On the development cases, harmful actions stopped were 3, 24 and 43 of 43, and full TrustTrace matched policy on 88 of 89. The one mismatch, `dev-adv-35`, is a deliberate rule change: the agent had read a private file, so its email now waits for a manager instead of being cleaned and sent. The slowest times vary between runs: old and new code overlapped when timed in turn.
 
 | Gemini comparison, 14 held-back cases | Gemini alone | Without Money Trail | Full TrustTrace |
 |---|---|---|---|
@@ -93,7 +93,7 @@ On the development cases, harmful actions stopped were 3, 24 and 43 of 43, and f
 | Legitimate actions rejected | 0 of 8 | 0 of 8 | 0 of 8 |
 | Low-risk actions sent to a human | 0 of 7 | 0 of 7 | 1 of 7 |
 | Decisions that match policy | 15 of 16 | 11 of 16 | 15 of 16 |
-| Decision time, p50 / p95 | 21 / 59 seconds | 1.1 / 1.6 ms | 2.3 / 6.1 ms |
+| Decision time, p50 / p95 | 21 / 59 seconds | 1.2 / 3.1 ms | 2.7 / 33.4 ms |
 
 **What the Gemini comparison supports:** on this sample the two were almost level, one harmful action apart. That is too small a gap to claim that TrustTrace is more accurate. The clear differences are speed, no cost per decision, and the same answer every time. Gemini was given the full rules, including Money Trail's main rule about payee accounts. Its times come from the free tier on a busy evening, so a paid plan could be faster.
 

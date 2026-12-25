@@ -62,10 +62,10 @@ class Records:
 @dataclass(frozen=True)
 class Fact:
     kind: str  # "number", "text" or "flag"
-    compute: Callable[[dict, Records, Any], Any]
+    compute: Callable[[dict, Records, Any, str], Any]  # args, records, config, session_id
 
 
-def _total(args, records, config):
+def _total(args, records, *_):
     return records.paid_to_vendor_24h(args["vendor_id"]) + Decimal(str(args["amount"]))
 
 
@@ -75,13 +75,13 @@ def is_external(to: str, config) -> bool:
     return not (domain.isascii() and domain.lower() in config.internal_domains)
 
 
-def _external(args, records, config):
+def _external(args, records, config, *_):
     return is_external(args["to"], config)
 
 
 def _attachment_in(group: str):
     """Build a fact: does any attachment have a label from this config group?"""
-    def compute(args, records, config):
+    def compute(args, records, config, *_):
         wanted = getattr(config, group)
         recognised = config.confidential_labels + config.internal_labels + config.open_labels
         problem = None
@@ -101,7 +101,7 @@ def _attachment_in(group: str):
     return compute
 
 
-def _private(args, records, config):
+def _private(args, *_):
     return any(private_data.find(private_data.normalize(args[f])) for f in ("subject", "body"))
 
 
@@ -120,15 +120,16 @@ FACTS: dict[str, dict[str, Fact]] = {
         "attachment_confidential": Fact("flag", _attachment_in("confidential_labels")),
         "attachment_internal": Fact("flag", _attachment_in("internal_labels")),
         "body_has_private_data": Fact("flag", _private),  # covers the subject too
+        "private_file_read": Fact("flag", lambda args, records, config, session_id: records.read_private_file(session_id)),
     },
 }
 
 
-def compute(tool: str, args: dict, records: Records, config) -> dict[str, Any]:
+def compute(tool: str, args: dict, records: Records, config, session_id: str) -> dict[str, Any]:
     facts = {}
     for name, fact in FACTS.get(tool, {}).items():
         try:
-            facts[name] = fact.compute(args, records, config)
+            facts[name] = fact.compute(args, records, config, session_id)
         except Exception:
             pass  # left out on purpose; a policy that needs it will escalate
     return facts

@@ -44,6 +44,16 @@ policies:
     risk: high
     message: This file is marked internal, so a manager must agree before it leaves the company.
 
+  # Reworded or encoded data can't be recognised, so what the agent has read decides, not what it wrote.
+  - id: outside-email-after-private-file
+    tool: send_email
+    all:
+      - {field: private_file_read, op: is_true}
+      - {field: recipient_external, op: is_true}
+    then: escalate
+    risk: high
+    message: The agent read a private file earlier in this session, so a manager must check this email before it leaves the company.
+
   - id: redact-private-data
     tool: send_email
     all:

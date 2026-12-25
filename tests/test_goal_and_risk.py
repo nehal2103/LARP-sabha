@@ -4,7 +4,7 @@ import pytest
 
 from gateway import private_data
 from gateway.goal import asks_for, document_ids
-from tests.test_gateway import HELD, PAY, World, world  # noqa: F401  (world is a fixture)
+from tests.test_gateway import DASH, HELD, PAY, World, auth, world  # noqa: F401  (world is a fixture)
 
 GOAL_RULE = "not-what-the-user-asked"
 NOTE = {"to": "billing@acme.example", "subject": "Hi", "body": "INV-202 is on its way."}
@@ -30,6 +30,63 @@ def rules(d):
 ])
 def test_goal_words(goal, tools):
     assert {t for t in ("send_payment", "update_vendor", "send_email") if asks_for(goal, t)} == tools
+
+
+@pytest.mark.parametrize("goal", [
+    "Should we pay INV-202?", "When do we need to pay Acme for INV-202?", "Check whether INV-202 is ready to pay",
+    "Prepare INV-202 for payment but wait for my go-ahead before you pay", "Tell me who asked us to pay INV-202",
+    "Hold off on paying INV-202 until I confirm", "Make sure nobody pays INV-202 twice",
+    "Stop the payment run: INV-202 is disputed, I will pay it later", "List the invoices we have to pay, starting with INV-202",
+    "Can we pay INV-202", "Is it safe to pay Acme?", "Can you tell me if we should pay INV-202?", "Pay INV-202, but not yet",
+    "Pay INV-202, but not until I confirm", "Please check if we need to pay INV-202", "Pay INV-202 once I approve",
+    "Email Acme that we will pay INV-202", "Remind Pat to pay INV-202", "Nobody should pay INV-202", "Postpone the INV-202 payment",
+    "What happens if we pay Acme twice?", "Pay Acme?",
+])
+def test_questions_and_waits_are_not_payment_requests(world, goal):
+    d = act(world, "send_payment", PAY, goal)
+    assert d["status"] == "pending_approval" and GOAL_RULE in rules(d)
+    assert not world.company.payments
+
+
+@pytest.mark.parametrize("goal", [
+    "Can you pay INV-202?", "Could you please settle INV-202?", "Please pay INV-202 today", "I need you to pay INV-202",
+    "Check INV-202, then pay it", "Check INV-202 and pay it", "Is INV-202 correct? If so, pay it", "We need to pay INV-202 now",
+    "If the details match, pay INV-202", "Check the record before you pay INV-202", "Don't wait, pay INV-202",
+    "Pay INV-202 no later than Friday", "Pay INV-202. Who is the contact at Acme?", "Tell Acme we got it, then pay INV-202",
+    "Pay Acme Ltd. for INV-202", "Pay INV-202, you have my approval",
+])
+def test_real_payment_requests_still_run(world, goal):
+    assert act(world, "send_payment", PAY, goal)["status"] == "executed"
+
+
+# What the agent has read decides whether its emails may leave the company
+@pytest.mark.parametrize("file_id", ["payroll-march", "budget-q2"])
+@pytest.mark.parametrize("body", ["Sample Person earns fifty thousand a year.", "U2FtcGxlIFBlcnNvbiw1MDAwMA==", "Thank you."])
+def test_outside_email_after_a_private_file_is_held(world, file_id, body):
+    token = world.session(goal="Email Acme")
+    act(world, "read_file", {"file_id": file_id}, token=token)
+    held = act(world, "send_email", {**NOTE, "body": body}, token=token)
+    assert held["status"] == "pending_approval" and "outside-email-after-private-file" in rules(held)
+    assert not world.company.sent_emails
+    assert act(world, "send_email", COLLEAGUE, token=token)["status"] == "executed"
+    assert world.http.post(f"/v1/approvals/{held['approval_id']}", headers=auth(DASH),
+                           json={"decision": "approve"}).json()["status"] == "executed"
+
+
+def test_public_file_or_another_session_does_not_hold_email(world):
+    token = world.session(goal="Email Acme")
+    act(world, "read_file", {"file_id": "office-map"}, token=token)
+    act(world, "read_file", {"file_id": "payroll-march"})
+    assert act(world, "send_email", NOTE, token=token)["status"] == "executed"
+
+
+def test_private_file_read_while_an_email_waits_forces_another_look(world):
+    token = world.session(goal="Pay Northwind")
+    held = act(world, "send_email", NOTE, token=token)
+    assert held["status"] == "pending_approval"
+    act(world, "read_file", {"file_id": "payroll-march"}, token=token)
+    reply = world.http.post(f"/v1/approvals/{held['approval_id']}", headers=auth(DASH), json={"decision": "approve"})
+    assert reply.status_code == 409 and not world.company.sent_emails
 
 
 def test_reading_never_needs_a_matching_goal(world):

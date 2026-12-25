@@ -63,8 +63,6 @@ def unclear(ctx) -> str | None:
         text = private_data.normalize(ctx.args["subject"] + "\n" + ctx.args["body"])
         if ENCODED.search(text):
             return "The email has text that may be encoded."
-        if ctx.records.read_private_file(ctx.session_id):
-            return "The agent read a file that isn't public earlier in this session."
     return None
 
 

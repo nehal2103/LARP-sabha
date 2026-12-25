@@ -173,7 +173,7 @@ def test_redacted_email_is_sent_without_the_private_data(world):
 
 # Policy file
 def test_shipped_file_loads():
-    assert len(load_policies().policies) == 5
+    assert len(load_policies().policies) == 6
 
 
 def changed(**rule):

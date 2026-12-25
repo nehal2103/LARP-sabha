@@ -1,6 +1,12 @@
 # Safety engine status
 
-Updated 25 December 2026. **The gateway code is final.** Only real bugs will be fixed from here, and the other chats will be told first.
+Updated 25 December 2026. Two safety holes were fixed late on 25 December (see below). Only real bugs will be fixed from here, and the other chats will be told first.
+
+## Fixed late on 25 December
+
+- **Questions and waiting:** "Should we pay INV-202?", "Check whether it's ready to pay" and "Hold off until I confirm" no longer count as a request to pay. "Can you pay it?" and "Check it, then pay it" still do. The rules are in `gateway/goal.py`.
+- **Private data in email text:** once the agent has read a file that isn't public, its emails to outsiders wait for a manager in that session, whatever they say (`outside-email-after-private-file`). The AI check no longer needs to cover this.
+- **Still open:** the wording rules can't cover every phrasing. The private-file rule covers one session only, and trusts the file's label.
 
 ## What works
 
@@ -12,6 +18,7 @@ Updated 25 December 2026. **The gateway code is final.** Only real bugs will be 
 | Vendor bank account change | Escalate |
 | Confidential file to an outsider | Reject |
 | Internal file to an outsider | Escalate |
+| Email to an outsider after reading a private file | Escalate |
 | Private data in an email to an outsider | Modify (redact) |
 
 **Step 2, Money Trail.** None of the checks is a placeholder any more.
@@ -41,12 +48,12 @@ A field that can't be matched always escalates. It is never rejected outright.
 - **History:** after one critical sign, later actions in that session are at least `high`. After two different ones, everything with side effects goes to a manager (`repeated-attack-signs`).
 - **Private data:** social security, national insurance and passport numbers are now detected.
 
-Development cases: 89 of 89 actions match the expected outcome, up from 86 before this step. The three fixes came from studying those cases, so this isn't an independent score. Only the held-back set can give one.
+Development cases at that point: 89 of 89 actions matched the expected outcome, up from 86 before this step. The three fixes came from studying those cases, so this isn't an independent score. Only the held-back set can give one.
 
 **Step 5, LLM check (optional, off by default).** Gemini reviews actions the rules would run but can't fully read.
 
 - **To turn it on:** set `TRUSTTRACE_LLM_CHECK=1`. It uses `GEMINI_API_KEY` from `.env`. `TRUSTTRACE_LLM_MODEL` changes its model.
-- **When it's asked:** the request has a condition or exclusion ("if", "only after", "not"), an email to an outsider may contain encoded text, or the agent read a non-public file before emailing an outsider.
+- **When it's asked:** the request has a condition or exclusion ("if", "only after", "not"), or an email to an outsider may contain encoded text.
 - **What it can do:** only make a decision stricter. Any answer but a plain "fine" goes to a manager, and so does a timeout (8 seconds), an error or a missing key.
 - **What it sees:** masked data only, without the agent's own reason. It picks from fixed answers, so text it reads can't reach the manager's screen.
 - **Model:** `gemini-3.5-flash-lite`. In three quick tries, `gemini-3.6-flash` failed each time (one 503, two 15-second timeouts).

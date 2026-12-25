@@ -72,11 +72,12 @@ def test_unclear_text_is_sent(reviewed):
     act(world, "send_email", NOTE, "", token)
     assert not world.asked  # a public file doesn't matter
     act(world, "read_file", {"file_id": "payroll-march"}, "", token)
-    act(world, "send_email", NOTE, "", token)
+    d = act(world, "send_email", NOTE, "", token)
+    assert "outside-email-after-private-file" in rules(d) and not world.asked  # the rules hold it themselves now
     act(world, "send_email", {**NOTE, "to": "pat@company.example"}, "", token)
-    assert len(world.asked) == 1
+    assert not world.asked
     act(world, "send_email", {**NOTE, "body": base64.b64encode(b"account 00013310 for Acme").decode()}, "Email Acme")
-    assert len(world.asked) == 2
+    assert len(world.asked) == 1
 
 
 # It can only be stricter

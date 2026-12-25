@@ -110,7 +110,7 @@ def money_trail(ctx: Context) -> list[Finding]:
 
 
 def policy(ctx: Context) -> list[Finding]:
-    known = facts.compute(ctx.tool, ctx.args, ctx.records, ctx.policies)
+    known = facts.compute(ctx.tool, ctx.args, ctx.records, ctx.policies, ctx.session_id)
     findings = []
     for rule in ctx.policies.policies:
         if rule.tool != ctx.tool:
