@@ -7,7 +7,11 @@ import time
 from decimal import Decimal
 from typing import Any
 
+from .private_data import hide
+
 PAID = "tool='send_payment' AND status IN ('executed','executing')"
+
+FREE_TEXT = {"subject", "body", "goal", "agent_reason", "text", "content"}
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS sessions(
@@ -41,7 +45,7 @@ def digest(value: Any) -> str:
 
 
 def mask(value: Any, key: str = "") -> Any:
-    """Hide account numbers, including ones quoted inside text."""
+    """Hide account numbers everywhere, and other private data in text people wrote."""
     if isinstance(value, dict):
         return {k: mask(v, k) for k, v in value.items()}
     if isinstance(value, list):
@@ -49,6 +53,8 @@ def mask(value: Any, key: str = "") -> Any:
     if isinstance(value, str):
         if key == "account":
             return "..." + value[-4:]
+        if key in FREE_TEXT or " " in value:  # not IDs, which can look like numbers
+            value = hide(value)
         return re.sub(r"\b[A-Za-z]{0,4}\d{4,}(\d{4})\b", r"...\1", value)
     return value
 

@@ -202,8 +202,8 @@ class Engine:
     def _view(self, row) -> ActionView:
         data = mask(json.loads(row["decision"]))
         return ActionView(**data, session_id=row["session_id"], user_id=row["user_id"],
-                          goal=mask(row["goal"]), tool=row["tool"], args=mask(json.loads(row["args"])),
-                          agent_reason=mask(row["agent_reason"]), created_at=row["created_at"])
+                          goal=mask(row["goal"], "goal"), tool=row["tool"], args=mask(json.loads(row["args"])),
+                          agent_reason=mask(row["agent_reason"], "agent_reason"), created_at=row["created_at"])
 
     def view(self, action_id: str) -> ActionView:
         with self.lock:

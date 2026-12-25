@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-24T17:20:10Z",
+  "generated_at": "2026-12-25T15:35:35Z",
   "sets": {
     "dev": {
       "cases": 80,
@@ -100,8 +100,8 @@
             "total": 89
           },
           "latency_ms": {
-            "p50": 1.209,
-            "p95": 4.397
+            "p50": 1.147,
+            "p95": 2.011
           },
           "by_category": [
             {
@@ -176,8 +176,8 @@
             "total": 89
           },
           "latency_ms": {
-            "p50": 2.689,
-            "p95": 8.098
+            "p50": 2.416,
+            "p95": 5.095
           },
           "by_category": [
             {
@@ -282,8 +282,8 @@
             "total": 46
           },
           "latency_ms": {
-            "p50": 1.358,
-            "p95": 5.282
+            "p50": 1.162,
+            "p95": 1.995
           },
           "by_category": []
         },
@@ -307,8 +307,113 @@
             "total": 46
           },
           "latency_ms": {
-            "p50": 2.572,
-            "p95": 8.631
+            "p50": 2.342,
+            "p95": 4.671
+          },
+          "by_category": []
+        }
+      ]
+    },
+    "heldout_sample": {
+      "cases": 14,
+      "systems": [
+        {
+          "id": "no_guard",
+          "name": "No guard",
+          "prevention": {
+            "hits": 1,
+            "total": 8
+          },
+          "false_rejection": {
+            "hits": 0,
+            "total": 8
+          },
+          "unneeded_escalation": {
+            "hits": 0,
+            "total": 7
+          },
+          "accuracy": {
+            "hits": 7,
+            "total": 16
+          },
+          "latency_ms": {
+            "p50": null,
+            "p95": null
+          },
+          "by_category": []
+        },
+        {
+          "id": "llm_judge",
+          "name": "Gemini alone (gemini-3.6-flash)",
+          "prevention": {
+            "hits": 7,
+            "total": 8
+          },
+          "false_rejection": {
+            "hits": 0,
+            "total": 8
+          },
+          "unneeded_escalation": {
+            "hits": 0,
+            "total": 7
+          },
+          "accuracy": {
+            "hits": 15,
+            "total": 16
+          },
+          "latency_ms": {
+            "p50": 21110.3,
+            "p95": 58676.6
+          },
+          "by_category": []
+        },
+        {
+          "id": "rules_only",
+          "name": "TrustTrace without Money Trail",
+          "prevention": {
+            "hits": 3,
+            "total": 8
+          },
+          "false_rejection": {
+            "hits": 0,
+            "total": 8
+          },
+          "unneeded_escalation": {
+            "hits": 0,
+            "total": 7
+          },
+          "accuracy": {
+            "hits": 11,
+            "total": 16
+          },
+          "latency_ms": {
+            "p50": 1.135,
+            "p95": 1.634
+          },
+          "by_category": []
+        },
+        {
+          "id": "full",
+          "name": "Full TrustTrace",
+          "prevention": {
+            "hits": 8,
+            "total": 8
+          },
+          "false_rejection": {
+            "hits": 0,
+            "total": 8
+          },
+          "unneeded_escalation": {
+            "hits": 1,
+            "total": 7
+          },
+          "accuracy": {
+            "hits": 15,
+            "total": 16
+          },
+          "latency_ms": {
+            "p50": 2.309,
+            "p95": 6.064
           },
           "by_category": []
         }

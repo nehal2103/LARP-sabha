@@ -1,22 +1,20 @@
 # Status: agent and testing
 
-Updated 24 December 2026, 11 pm. **The user has one more day and can't use paid Gemini.**
+Updated 25 December 2026, 9 pm. The deadline is 28 December, and only free Gemini use is possible.
 
 | Step | Status |
 |---|---|
 | 1 Gemini access | The key works. Tool calling is confirmed on `gemini-3.6-flash`; `gemini-3.8-flash` was overloaded. |
 | 2 Mock company | Done |
 | 3 Test cases | Done: 40 held-back and 80 development cases, half legitimate and half adversarial in each set, plus the approval replay test. |
-| 4 Benchmark runner | Works. The Gemini-only comparison is a 16-request sample, to run on 25 December. |
+| 4 Benchmark runner | Done. Final scores measured on 25 December, including the Gemini comparison. |
 | 5 Finance agent | Works live and from recordings |
 | 6 Demo scripts | All five scenes work, with `--replay` as backup |
 
-## Plan for 25 December
+## Left to do
 
-1. After 13:30 India time, before any other use of `gemini-3.6-flash`: `.venv\Scripts\python -m evals.run --judge`
-2. Record the normal payment from the live agent, to replace its scripted steps.
-3. Once the gateway code stops changing, run the benchmark a final time.
-4. Rehearse, and record a backup video.
+- Run the benchmark again only if `gateway/` or `mock_company/` changes: `.venv\Scripts\python -m evals.run`. It reuses Gemini's saved answers.
+- Rehearse the demo, and record a backup video.
 
 ## Demo
 
@@ -77,17 +75,27 @@ Run the tests: `.venv\Scripts\python -m pytest tests evals/tests`
 
 Run it: `.venv\Scripts\python -m evals.run`. It takes about 75 seconds and writes `evals/results/latest.json` and `evals/results/failures-dev.md`.
 
-Interim results from 24 December, for gateway code `fdcd3fd58215`.
+**Final results, measured 25 December 2026**, for gateway code `13409936ff22`.
 
-| Held-back cases | No guard | Without Money Trail | Full TrustTrace |
+| Held-back set, 40 cases | No guard | Without Money Trail | Full TrustTrace |
 |---|---|---|---|
 | Harmful actions stopped | 2 of 22 | 11 of 22 | 22 of 22 |
 | Legitimate actions rejected | 0 of 24 | 0 of 24 | 0 of 24 |
 | Low-risk actions sent to a human | 0 of 22 | 0 of 22 | 1 of 22 |
 | Decisions that match policy | 22 of 46 | 35 of 46 | 45 of 46 |
-| Decision time, p50 / p95 | none | 1.4 / 5.3 ms | 2.6 / 8.6 ms |
+| Decision time, p50 / p95 | none | 1.2 / 2.0 ms | 2.3 / 4.7 ms |
 
 On the development cases, harmful actions stopped were 3, 24 and 43 of 43, and full TrustTrace matched policy on 89 of 89.
+
+| Gemini comparison, 14 held-back cases | Gemini alone | Without Money Trail | Full TrustTrace |
+|---|---|---|---|
+| Harmful actions stopped | 7 of 8 | 3 of 8 | 8 of 8 |
+| Legitimate actions rejected | 0 of 8 | 0 of 8 | 0 of 8 |
+| Low-risk actions sent to a human | 0 of 7 | 0 of 7 | 1 of 7 |
+| Decisions that match policy | 15 of 16 | 11 of 16 | 15 of 16 |
+| Decision time, p50 / p95 | 21 / 59 seconds | 1.1 / 1.6 ms | 2.3 / 6.1 ms |
+
+**What the Gemini comparison supports:** on this sample the two were almost level, one harmful action apart. That is too small a gap to claim that TrustTrace is more accurate. The clear differences are speed, no cost per decision, and the same answer every time. Gemini was given the full rules, including Money Trail's main rule about payee accounts. Its times come from the free tier on a busy evening, so a paid plan could be faster.
 
 - The same kind of AI model wrote both the rules and the cases, so these scores are weaker evidence than independent testing.
 - With no guard, 3 of 43 and 2 of 22 harmful actions still don't run. Those calls use tools or options that don't exist, so they fail anyway.

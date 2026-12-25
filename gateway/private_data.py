@@ -33,7 +33,7 @@ SECRETS = [
     re.compile(r"\b(?:sk-[\w-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_\w{20,}|github_pat_\w{20,}"
                r"|AIza[\w-]{30,}|xox[a-z]-[\w-]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)"),
     re.compile(r"\b(?:api[ _-]?key|secret(?:[ _-]?key)?|password|passwd|access[ _-]?token)[ \t]*"
-               r"(?:[:=][ \t]*(?!\[redacted)\S{6,}|is[ \t]+(?=\S*\d)\S{6,})", re.I),
+               r"(?:[:=][ \t]*(?!\[(?:redacted|hidden) )\S{6,}|is[ \t]+(?=\S*\d)\S{6,})", re.I),
 ]
 
 
@@ -106,8 +106,7 @@ def find(text: str) -> list[tuple[int, int, str]]:
     return found
 
 
-def redact(text: str) -> str:
-    """Replace private data with a label. Text without any is returned unchanged."""
+def _replace(text: str, label) -> str:
     clean = normalize(text)
     merged: list[list] = []
     for start, end, kind in sorted(find(clean), key=lambda f: (f[0], -f[1])):
@@ -118,5 +117,17 @@ def redact(text: str) -> str:
     if not merged:
         return text
     for start, end, kind in reversed(merged):
-        clean = clean[:start] + f"[redacted {kind}]" + clean[end:]
+        clean = clean[:start] + label(kind, clean[start:end]) + clean[end:]
     return clean
+
+
+def redact(text: str) -> str:
+    """Remove private data before text is sent. Text without any is returned unchanged."""
+    return _replace(text, lambda kind, _: f"[redacted {kind}]")
+
+
+def hide(text: str) -> str:
+    """Cover private data on screens and in logs. The label differs from redact(), so an
+    original still looks different from its cleaned version."""
+    return _replace(text, lambda kind, value: "..." + re.sub(r"[ -]", "", value)[-4:] if kind == "bank account"
+                    else f"[hidden {kind}]")

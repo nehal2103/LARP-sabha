@@ -1,6 +1,6 @@
 # Safety engine status
 
-Updated 24 December 2026.
+Updated 25 December 2026. **The gateway code is final.** Only real bugs will be fixed from here, and the other chats will be told first.
 
 ## What works
 
@@ -57,15 +57,20 @@ Development cases: 89 of 89 actions match the expected outcome, up from 86 befor
 - **Turning checks off:** `Settings(..., disabled_checks=frozenset({"money_trail"}))`, from Python only. The environment and the API can't set it. Allowed names: `authorize`, `money_trail`, `policy`, `risk`. A wrong name stops startup, and the gateway logs a warning while any check is off.
 - **Tampering demo:** `python -m gateway.tamper_demo path/to/copy.db` flips the verdict in the latest decision and shows that the log is no longer valid. It refuses to run without a path. **It damages that file's audit log for good, so use a copy.** The database needs at least one decision.
 
-**Speed of the checks, rules only** (24 December 2026, one development PC, 200 to 400 runs each, not counting storage or HTTP; target 50 ms):
+**Speed of the checks, rules only** (25 December 2026, final code, one development PC, 200 to 400 runs each, not counting storage or HTTP; target 50 ms):
 
 | Action | p95, no history | p95, 5,000 past payments |
 |---|---|---|
-| Normal payment | 2.8 ms | 2.2 ms |
-| Held payment | 5.4 ms | 4.4 ms |
-| Redacted email | 4.4 ms | 4.7 ms |
+| Normal payment | 3.9 ms | 2.6 ms |
+| Held payment | 6.8 ms | 5.2 ms |
+| Redacted email | 6.6 ms | 5.8 ms |
 
 **What Money Trail adds, on the development cases:** without it, 19 of 43 harmful actions ran. With it, none did. The engine was tuned on these cases, so use the held-back results in the pitch.
+
+**Private data on screens and in logs (25 December).** Dashboard views and the audit log now cover card numbers, salaries, secrets, ID numbers and accounts in emails, requests and file contents.
+
+- The original shows `[hidden card number]` and the cleaned version shows `[redacted card number]`, so the two still look different side by side.
+- The agent still gets full results, and colleagues still get full emails. Only screens and logs changed. No decision changed.
 
 ## For the other chats
 
@@ -101,6 +106,8 @@ None.
 - The vendor list is read from the mock company's data directly, because there is no tool that lists vendors.
 - The goal check uses word lists, not real understanding. Unusual wording goes to a manager, and a complex sentence could be misread. The LLM check can catch some actions the rules misread, but it never lets through what the rules hold.
 - Rewording a value can lose its source. It then shows as `unknown` and is still held.
-- Private data detection uses patterns. Encoded or reworded data can get past it, and it doesn't scan file contents.
-- The audit log records the redacted version of an edited email. Dashboard views still show the original text, and only account numbers are masked there. The audit log also keeps the text of rejected emails.
+- Private data detection uses patterns. Encoded or reworded data can get past it. Attached files are judged by their label, not their contents, so a confidential file wrongly labelled `public` could be sent out.
+- Private data is hidden on dashboard views and in new audit entries, using the same pattern matching, so data the patterns miss can still show. Audit entries written before 25 December keep their old text.
+- The audit log detects edited, reordered or removed entries, but not entries cut from the very end. Someone with full access to the database file who also recalculated every later hash could hide an edit. A real system would store the latest hash somewhere separate.
+- The demo dashboard is always signed in as one manager, `manager1`. A real system would need proper sign-in.
 - The 24-hour total looks back 15 extra minutes to cover held payments, so it can count slightly too much.

@@ -14,7 +14,7 @@ const METRICS = [
 const SETS = {
   heldout: { name: "Held-back cases", note: "The rules weren’t tuned on these cases. The same kind of AI model wrote both the rules and the cases, so this is weaker evidence than independent testing." },
   dev: { name: "Development cases", note: "The rules were tuned on these cases, so expect a high score here." },
-  heldout_sample: { name: "Gemini comparison", note: "A small fixed sample of the held-back cases, used to compare with Gemini deciding alone. Don’t compare it with the full set." },
+  heldout_sample: { name: "Gemini comparison", note: "A small fixed sample of the held-back cases, used to compare with Gemini deciding alone. Don’t compare it with the full set. The same kind of AI model wrote both the rules and the cases, so this is weaker than independent testing." },
 };
 type SetId = keyof typeof SETS;
 
@@ -31,7 +31,7 @@ function Bar({ name, count, ours }: { name: string; count: Count; ours: boolean 
   );
 }
 
-const ms = (v: number | null) => (v === null ? "Not measured" : `${v.toFixed(1)} ms`);
+const ms = (v: number | null) => (v === null ? "Not measured" : v < 1000 ? `${v.toFixed(1)} ms` : `${(v / 1000).toFixed(1)} seconds`);
 
 export function BenchmarkView() {
   const { data, error } = usePoll<Benchmark>("/benchmark.json", 10000);
@@ -54,7 +54,7 @@ export function BenchmarkView() {
       <div className="segments" role="group" aria-label="Test set">
         {available.map((s) => (
           <button key={s} aria-pressed={s === id} onClick={() => setPicked(s)}>
-            {s === id && <motion.i layoutId="segment" transition={spring} />}<span>{SETS[s].name}</span>
+            {s === id && <motion.i layoutId="segment" transition={spring} />}<span>{SETS[s].name}{s === "heldout_sample" && ` (${data.sets[s]?.cases} cases)`}</span>
           </button>
         ))}
       </div>
