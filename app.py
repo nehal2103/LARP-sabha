@@ -30,6 +30,7 @@ from db import (
 )
 from pipeline.corrector import CorrectorAgent
 from pipeline.detectors import DetectorsAgent
+from pipeline.image_checker import ImageConsistencyChecker
 from pipeline.llm_verifier import GeminiVerifier
 from pipeline.models import ChangeLogEntry
 from pipeline.profiler import ProfilerAgent
@@ -250,18 +251,26 @@ def index(request: Request):
     <h2>Upload a CSV Dataset</h2>
     <p class="muted">Raw uploaded files are saved separately in <code>uploads/</code> prefixed with your user ID. High-confidence fixes are auto-applied; ambiguous fixes go to Human Review or the AI Agent (GeminiVerifier).</p>
     <form action="/upload" method="post" enctype="multipart/form-data">
-      <label for="file">CSV File</label>
-      <input type="file" id="file" name="file" accept=".csv" required>
+      <label for="file">CSV or Excel File (.csv, .xlsx)</label>
+      <input type="file" id="file" name="file" accept=".csv,.xlsx,.xls" required>
 
       <label for="target_col">Target Column (optional, for Cleanlab label-noise detection)</label>
       <input type="text" id="target_col" name="target_col" placeholder="e.g. returned">
 
       <label>How should ambiguous fixes be reviewed?</label>
-      <div style="margin: 8px 0 16px;">
+      <div style="margin: 8px 0 12px;">
         <input type="radio" id="mode_human" name="review_mode" value="human" checked>
         <label for="mode_human" style="display:inline; font-weight:normal;">Human Review (inspect and accept/reject manually)</label><br>
         <input type="radio" id="mode_ai" name="review_mode" value="ai">
         <label for="mode_ai" style="display:inline; font-weight:normal;">AI Agent Review (send ambiguous fixes to GeminiVerifier)</label>
+      </div>
+
+      <label>Image Processing (optional)</label>
+      <div style="margin: 8px 0 16px;">
+        <input type="checkbox" id="check_images" name="check_images" value="true">
+        <label for="check_images" style="display:inline; font-weight:normal;">Check image columns for object consistency (flags mismatches for Human Review)</label><br>
+        <span class="muted">Similarity threshold:</span>
+        <input type="text" name="image_threshold" value="0.75" style="width:80px; display:inline; margin-left:6px;">
       </div>
 
       <button type="submit" class="btn">Upload &amp; Clean CSV</button>
@@ -278,19 +287,47 @@ async def upload_csv(
     file: UploadFile = File(...),
     target_col: str = Form(""),
     review_mode: str = Form("human"),
+    check_images: str = Form(""),
+    image_threshold: str = Form("0.75"),
 ):
     user = get_current_user(request)
     if not user:
         return RedirectResponse(url="/login", status_code=303)
 
-    if not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Please upload a .csv file.")
+    fname_low = (file.filename or "").lower()
+    if not fname_low.endswith((".csv", ".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Please upload a .csv or .xlsx file.")
 
     contents = await file.read()
-    try:
-        raw_df = pd.read_csv(io.BytesIO(contents), dtype=str, keep_default_na=False)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to read CSV: {e}")
+    raw_df = None
+    last_err = None
+
+    if fname_low.endswith((".xlsx", ".xls")) or contents[:4] == b"PK\x03\x04":
+        try:
+            raw_df = pd.read_excel(io.BytesIO(contents), dtype=str).fillna("")
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to read Excel file: {e}")
+    else:
+        for enc in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
+            try:
+                raw_df = pd.read_csv(io.BytesIO(contents), dtype=str, keep_default_na=False, encoding=enc)
+                break
+            except UnicodeDecodeError as e:
+                last_err = e
+            except pd.errors.ParserError:
+                raw_df = pd.read_csv(
+                    io.BytesIO(contents),
+                    dtype=str,
+                    keep_default_na=False,
+                    encoding=enc,
+                    engine="python",
+                    on_bad_lines="skip",
+                )
+                break
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Failed to read CSV: {e}")
+        if raw_df is None:
+            raise HTTPException(status_code=400, detail=f"Failed to read CSV: {last_err}")
 
     session_id = str(uuid.uuid4())[:8]
     safe_name = _safe_filename(file.filename)
@@ -325,6 +362,20 @@ async def upload_csv(
     corrected_df, change_log, human_review, scores_before, scores_after = (
         verifier.verify_and_apply(raw_df, proposed_fixes, profiles)
     )
+
+    if check_images == "true":
+        try:
+            thresh = float(image_threshold)
+        except ValueError:
+            thresh = 0.75
+        is_excel = fname_low.endswith((".xlsx", ".xls")) or contents[:4] == b"PK\x03\x04"
+        img_entries = ImageConsistencyChecker(threshold=thresh).check_dataframe(
+            raw_df,
+            excel_bytes=contents if is_excel else None,
+        )
+        if img_entries:
+            change_log.extend(img_entries)
+            human_review.extend(img_entries)
 
     elapsed = round(time.perf_counter() - t0, 3)
     avg_before = round(float(scores_before.mean()), 4) if len(scores_before) else 0.0

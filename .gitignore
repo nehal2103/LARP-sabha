@@ -1,2 +1,7 @@
 .env
 __pycache__
+venv
+outputs
+human
+uploads
+image_dataset.csv
