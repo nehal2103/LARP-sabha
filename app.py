@@ -450,7 +450,6 @@ def view_session(session_id: str, request: Request):
     popup_html = ""
     if llm_warning:
         safe_msg = html.escape(llm_warning)
-        js_msg = llm_warning.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
         popup_html = f"""
         <div id="llm-popup" style="position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; z-index:9999;">
           <div style="background:#fff; border:2px solid #dc2626; border-radius:10px; max-width:460px; padding:22px; box-shadow:0 10px 25px rgba(0,0,0,0.2);">
@@ -459,10 +458,6 @@ def view_session(session_id: str, request: Request):
             <button class="btn" style="background:#dc2626; border-color:#dc2626;" onclick="document.getElementById('llm-popup').style.display='none'">OK</button>
           </div>
         </div>
-        <div class="card" style="border-color:#dc2626; background:#fef2f2; color:#991b1b;">
-          <strong>Warning:</strong> {safe_msg}
-        </div>
-        <script>alert('{js_msg}');</script>
         """
 
     display_items = human_review[:10]
@@ -520,7 +515,7 @@ def view_session(session_id: str, request: Request):
         </div>
         """
 
-    preview_df = corrected_df.head(10)
+    preview_df = corrected_df
     cols_html = "".join(f"<th>{_esc(c)}</th>" for c in preview_df.columns)
     data_rows_html = "".join(
         "<tr>" + "".join(f"<td>{_esc(v)}</td>" for v in row) + "</tr>"
@@ -560,7 +555,7 @@ def view_session(session_id: str, request: Request):
   {review_html}
 
   <div class="card">
-    <h2>Cleaned Data Preview (first 10 rows)</h2>
+    <h2>Cleaned Data Preview ({len(corrected_df)} rows)</h2>
     <div class="scroll-x">
       <table>
         <thead><tr>{cols_html}</tr></thead>
