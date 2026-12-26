@@ -269,8 +269,10 @@ def index(request: Request):
       <div style="margin: 8px 0 16px;">
         <input type="checkbox" id="check_images" name="check_images" value="true">
         <label for="check_images" style="display:inline; font-weight:normal;">Check image columns for object consistency (flags mismatches for Human Review)</label><br>
-        <span class="muted">Similarity threshold:</span>
-        <input type="text" name="image_threshold" value="0.75" style="width:80px; display:inline; margin-left:6px;">
+        <span class="muted">Expected object (optional, e.g. tiger):</span>
+        <input type="text" name="expected_object" placeholder="leave blank for similarity check" style="width:220px; display:inline; margin:6px 12px 0 6px;">
+        <span class="muted">Min score (recommended: 0.60):</span>
+        <input type="text" name="image_threshold" value="0.60" style="width:70px; display:inline; margin-left:6px;">
       </div>
 
       <button type="submit" class="btn">Upload &amp; Clean CSV</button>
@@ -288,7 +290,8 @@ async def upload_csv(
     target_col: str = Form(""),
     review_mode: str = Form("human"),
     check_images: str = Form(""),
-    image_threshold: str = Form("0.75"),
+    expected_object: str = Form(""),
+    image_threshold: str = Form("0.60"),
 ):
     user = get_current_user(request)
     if not user:
@@ -367,9 +370,12 @@ async def upload_csv(
         try:
             thresh = float(image_threshold)
         except ValueError:
-            thresh = 0.75
+            thresh = 0.60
         is_excel = fname_low.endswith((".xlsx", ".xls")) or contents[:4] == b"PK\x03\x04"
-        img_entries = ImageConsistencyChecker(threshold=thresh).check_dataframe(
+        img_entries = ImageConsistencyChecker(
+            threshold=thresh,
+            expected_object=expected_object,
+        ).check_dataframe(
             raw_df,
             excel_bytes=contents if is_excel else None,
         )
@@ -459,7 +465,7 @@ def view_session(session_id: str, request: Request):
         <script>alert('{js_msg}');</script>
         """
 
-    display_items = human_review[:100]
+    display_items = human_review[:10]
     if display_items:
         rows_html = []
         for idx, entry in enumerate(display_items):
@@ -475,13 +481,15 @@ def view_session(session_id: str, request: Request):
                 f"<td>"
                 f"<input type='radio' name='dec_{idx}' value='accept' {disable_accept}> Accept &nbsp;"
                 f"<input type='radio' name='dec_{idx}' value='reject'> Reject &nbsp;"
-                f"<input type='radio' name='dec_{idx}' value='skip' checked> Skip"
+                f"<input type='radio' name='dec_{idx}' value='edit'> Edit &nbsp;"
+                f"<input type='radio' name='dec_{idx}' value='skip' checked> Skip<br>"
+                f"<input type='text' name='edit_val_{idx}' placeholder='Custom value if Edit' style='margin-top:4px; max-width:170px; padding:4px; font-size:12px;'>"
                 f"</td>"
                 f"</tr>"
             )
         extra_note = (
-            f"<p class='muted'>Showing first 100 of {len(human_review)} remaining items.</p>"
-            if len(human_review) > 100
+            f"<p class='muted'>Showing first 10 of {len(human_review)} remaining items.</p>"
+            if len(human_review) > 10
             else ""
         )
         review_html = f"""
@@ -512,7 +520,7 @@ def view_session(session_id: str, request: Request):
         </div>
         """
 
-    preview_df = corrected_df.head(20)
+    preview_df = corrected_df.head(10)
     cols_html = "".join(f"<th>{_esc(c)}</th>" for c in preview_df.columns)
     data_rows_html = "".join(
         "<tr>" + "".join(f"<td>{_esc(v)}</td>" for v in row) + "</tr>"
@@ -552,7 +560,7 @@ def view_session(session_id: str, request: Request):
   {review_html}
 
   <div class="card">
-    <h2>Cleaned Data Preview (first 20 rows)</h2>
+    <h2>Cleaned Data Preview (first 10 rows)</h2>
     <div class="scroll-x">
       <table>
         <thead><tr>{cols_html}</tr></thead>
@@ -583,12 +591,20 @@ async def submit_human_review(session_id: str, request: Request):
 
     for idx, entry in enumerate(human_review):
         decision = form.get(f"dec_{idx}", "skip")
+        custom_val = str(form.get(f"edit_val_{idx}", "")).strip()
         if decision == "accept" and entry.new_value != "REVIEW_REQUIRED":
             if entry.row_idx in corrected_df.index and entry.column in corrected_df.columns:
                 corrected_df.at[entry.row_idx, entry.column] = entry.new_value
             entry.status = "auto_applied"
             entry.agent = f"{entry.agent}+Human"
             entry.reason = f"{entry.reason} | Approved by human"
+        elif decision == "edit" and custom_val != "":
+            if entry.row_idx in corrected_df.index and entry.column in corrected_df.columns:
+                corrected_df.at[entry.row_idx, entry.column] = custom_val
+            entry.new_value = custom_val
+            entry.status = "auto_applied"
+            entry.agent = f"{entry.agent}+HumanEdit"
+            entry.reason = f"{entry.reason} | Edited by human"
         elif decision == "reject":
             entry.status = "rejected"
             entry.agent = f"{entry.agent}+Human"
