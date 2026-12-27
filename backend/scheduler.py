@@ -7,18 +7,18 @@ import threading
 import time
 from typing import Any
 
-from backend import config, db, llm, planner, sources
+from backend import config, db, digest, llm, planner, sources
 
 
 def recover_interrupted(objective_id: int | None = None) -> int:
     """Reset any tasks left in 'running' state after an unclean stop/restart."""
     if objective_id is not None:
         rows = db.query(
-            "SELECT id, objective_id, kind, concept FROM tasks WHERE status='running' AND objective_id=?",
+            "SELECT id, objective_id, kind, concept, run_id FROM tasks WHERE status='running' AND objective_id=?",
             (objective_id,),
         )
     else:
-        rows = db.query("SELECT id, objective_id, kind, concept FROM tasks WHERE status='running'")
+        rows = db.query("SELECT id, objective_id, kind, concept, run_id FROM tasks WHERE status='running'")
 
     now = time.time()
     for row in rows:
@@ -38,6 +38,7 @@ def recover_interrupted(objective_id: int | None = None) -> int:
             f"Recovered interrupted task #{row['id']} ({label}) after restart.",
             objective_id=row["objective_id"],
             category="recovery",
+            run_id=row["run_id"],
         )
     return len(rows)
 
@@ -487,6 +488,10 @@ def step(objective_id: int | None = None) -> bool:
     if not db.claim_task(task["id"]):
         return False
 
+    if task["run_id"] is not None:
+        digest.execute_task(task)
+        return True
+
     obj = _get_objective(task["objective_id"])
     if not obj:
         db.execute("UPDATE tasks SET status='skipped', updated_at=? WHERE id=?", (time.time(), task["id"]))
@@ -552,6 +557,12 @@ def step(objective_id: int | None = None) -> bool:
     return True
 
 
+def tick() -> bool:
+    """One pass of the worker loop: start any digest that is due, then run one ready task."""
+    started = digest.start_due_runs()
+    return step() or started > 0
+
+
 class BackgroundScheduler:
     """Daemon thread running the scheduler loop cleanly inside the FastAPI server."""
 
@@ -576,7 +587,7 @@ class BackgroundScheduler:
     def _loop(self) -> None:
         while not self._stop_event.is_set():
             try:
-                worked = step()
+                worked = tick()
             except Exception as exc:
                 db.log(f"Scheduler loop error: {config.redact_secrets(str(exc))}", level="error")
                 worked = False

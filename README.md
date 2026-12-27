@@ -42,6 +42,19 @@ Optional standalone worker (if running separately from FastAPI):
 python -m backend.run_worker
 ```
 
+## Scheduled Research Summaries
+
+Choose **Scheduled research summary** at the top of the page, enter a topic, and pick a day and time.
+At that time the agent searches OpenAlex and arXiv, checks relevance, summarizes the best papers and
+writes a report, with nobody present.
+
+- It uses the real clock, not the tutor's simulated one. The backend must be running at that time;
+  if it was off, one catch-up run starts when it comes back.
+- Paper search works without an AI key. Without one, reports quote each abstract instead of
+  summarizing it.
+- To demo it live, schedule it two minutes ahead. **Run now** starts one immediately.
+- Design and failure behaviour: [docs/SCHEDULED_DIGEST_PLAN.md](docs/SCHEDULED_DIGEST_PLAN.md).
+
 ## Demo Walkthrough
 
 1. Upload a paper (or leave blank in mock mode) and set a **7-day deadline** → **Start Objective**.

@@ -9,6 +9,8 @@ from typing import Any
 import requests
 import streamlit as st
 
+import digest_page
+
 API_URL = os.getenv("TUTOR_API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 
@@ -59,6 +61,16 @@ def _fmt_pct(val: float | None) -> str:
 st.set_page_config(page_title="Paper Prep Tutor", layout="wide")
 st.title("Paper Prep Tutor")
 st.caption("Turn any research paper into a structured, source-checked study plan tailored to your deadline.")
+
+page = st.radio(
+    "What should the agent do?",
+    ["Study tutor", "Scheduled research summary"],
+    horizontal=True,
+    key="page",
+)
+if page == "Scheduled research summary":
+    digest_page.render(api_get, api_post)
+    st.stop()
 
 state = api_get("/state")
 if state is None:

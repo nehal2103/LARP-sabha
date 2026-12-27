@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +86,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     output TEXT,
     error TEXT,
     created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    run_id INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS mastery_events (
@@ -135,9 +138,62 @@ CREATE TABLE IF NOT EXISTS logs (
     at TEXT NOT NULL,
     level TEXT NOT NULL DEFAULT 'info',
     category TEXT NOT NULL DEFAULT 'system',
-    message TEXT NOT NULL
+    message TEXT NOT NULL,
+    run_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS digests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic TEXT NOT NULL,
+    weekday INTEGER,
+    hour INTEGER NOT NULL,
+    minute INTEGER NOT NULL,
+    timezone TEXT NOT NULL,
+    lookback_days INTEGER NOT NULL,
+    max_papers INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    next_run_at REAL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS digest_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    digest_id INTEGER NOT NULL,
+    trigger TEXT NOT NULL,
+    scheduled_for REAL NOT NULL,
+    window_start REAL NOT NULL,
+    window_end REAL NOT NULL,
+    deadline_at REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running',
+    full_coverage INTEGER NOT NULL DEFAULT 0,
+    report TEXT,
+    error TEXT,
+    started_at REAL NOT NULL,
+    finished_at REAL,
+    UNIQUE(digest_id, scheduled_for)
+);
+
+CREATE TABLE IF NOT EXISTS digest_papers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL,
+    digest_id INTEGER NOT NULL,
+    paper_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    abstract TEXT NOT NULL DEFAULT '',
+    published TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL,
+    relevance REAL NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    decision TEXT NOT NULL,
+    summary TEXT,
+    summary_kind TEXT,
+    UNIQUE(run_id, paper_key)
 );
 """
+
+# Digest tasks belong to a run, not a study objective. Real objective ids start at 1.
+NO_OBJECTIVE = 0
 
 
 def _connect() -> sqlite3.Connection:
@@ -160,10 +216,24 @@ def init_db() -> None:
             DB_PATH.replace(backup)
             con = _connect()
         con.executescript(SCHEMA)
-        concept_cols = {r[1] for r in con.execute("PRAGMA table_info(concepts)").fetchall()}
-        if concept_cols and "was_missed" not in concept_cols:
-            con.execute("ALTER TABLE concepts ADD COLUMN was_missed INTEGER NOT NULL DEFAULT 0")
+        # Databases created before scheduled digests existed lack these columns.
+        for table in ("tasks", "logs"):
+            columns = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
+            if "run_id" not in columns:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN run_id INTEGER")
         con.commit()
+    finally:
+        con.close()
+
+
+@contextmanager
+def transaction() -> Iterator[sqlite3.Connection]:
+    """Open a write transaction: commits on success, rolls everything back on error."""
+    con = _connect()
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        with con:
+            yield con
     finally:
         con.close()
 
@@ -236,11 +306,12 @@ def log(
     objective_id: int | None = None,
     level: str = "info",
     category: str = "system",
+    run_id: int | None = None,
 ) -> None:
     """Append a secret-redacted log line."""
     execute(
-        "INSERT INTO logs(objective_id, at, level, category, message) VALUES(?,?,?,?,?)",
-        (objective_id, time.strftime("%H:%M:%S"), level, category, redact_secrets(message)),
+        "INSERT INTO logs(objective_id, at, level, category, message, run_id) VALUES(?,?,?,?,?,?)",
+        (objective_id, time.strftime("%H:%M:%S"), level, category, redact_secrets(message), run_id),
     )
 
 

@@ -290,6 +290,8 @@ def retry_task(task_id: int) -> dict[str, Any]:
     task = db.query_one("SELECT * FROM tasks WHERE id=?", (task_id,))
     if not task:
         raise ValueError("Task not found.")
+    if task["run_id"] is not None:
+        raise ValueError("This task belongs to a research summary. Use 'Run now' on its schedule instead.")
     db.execute(
         "UPDATE tasks SET status='pending', retries=0, run_after=0, error=NULL, needed_human=1, "
         "updated_at=? WHERE id=?",

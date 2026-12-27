@@ -14,7 +14,7 @@ def main() -> None:
         print(f"Recovered {recovered} interrupted task(s).")
     print("Standalone scheduler running. Ctrl+C to stop.")
     while True:
-        worked = scheduler.step()
+        worked = scheduler.tick()
         time.sleep(0.5 if worked else 1.0)
 
 
