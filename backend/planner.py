@@ -101,6 +101,38 @@ def build_graph(raw_concepts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     return ordered, removed_edges
 
 
+def remaining_hours(concept: dict[str, Any]) -> float:
+    """Study time still planned for a concept, after days already marked complete."""
+    return round(max(0.0, float(concept["hours"]) - float(concept.get("studied_hours") or 0.0)), 2)
+
+
+def _to_study(concepts: list[dict[str, Any]], pass_threshold: float) -> list[dict[str, Any]]:
+    return [
+        c
+        for c in concepts
+        if not c["skipped"] and c["mastery"] < pass_threshold and remaining_hours(c) > 0
+    ]
+
+
+def plan_today(
+    concepts: list[dict[str, Any]],
+    current_day: int,
+    hours_per_day: float,
+    pass_threshold: float = PASS_THRESHOLD,
+) -> list[dict[str, Any]]:
+    """List today's work as [{"name", "hours"}]: everything due, plus a start on what comes next."""
+    budget = float(hours_per_day)
+    today: list[dict[str, Any]] = []
+    for c in _to_study(concepts, pass_threshold):
+        left = remaining_hours(c)
+        is_due = c["due_day"] is not None and int(c["due_day"]) <= current_day
+        hours = left if is_due else round(min(left, max(budget, 0.0)), 2)
+        if hours > 0:
+            today.append({"name": c["name"], "hours": hours})
+            budget -= hours
+    return today
+
+
 def compute_schedule(
     concepts: list[dict[str, Any]],
     current_day: int,
@@ -130,7 +162,7 @@ def compute_schedule(
     last_study_day = max(current_day, deadline_day - 1)
 
     active = [c for c in concepts if not c["skipped"]]
-    todo = [c for c in active if c["mastery"] < pass_threshold]
+    todo = _to_study(active, pass_threshold)
 
     # Ensure concepts are processed in prerequisite order
     todo_by_name = {c["name"]: c for c in todo}
@@ -138,7 +170,7 @@ def compute_schedule(
     used_hours = 0.0
 
     for c in todo:
-        used_hours += float(c["hours"])
+        used_hours += remaining_hours(c)
         # Day index based on cumulative study hours
         raw_due = current_day + int(max(used_hours - 1e-6, 0.0) // hpd)
         # Never schedule before any unfinished prerequisite

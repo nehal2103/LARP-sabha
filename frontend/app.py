@@ -113,12 +113,18 @@ with st.sidebar:
     if oid:
         st.divider()
         st.header("Schedule Settings")
-        if st.button("Mark today complete (+1 day)", use_container_width=True):
-            res = api_post(f"/objectives/{oid}/clock/advance", {"days": 1})
+        if st.button(
+            "Mark today complete (+1 day)",
+            use_container_width=True,
+            disabled=not state["concepts"] or obj["current_day"] >= obj["deadline_day"],
+        ):
+            res = api_post(f"/objectives/{oid}/day/complete")
             if res:
-                if res["missed"]:
-                    st.warning(f"Missed and rescheduled: {', '.join(res['missed'])}.")
+                names = ", ".join(i["name"] for i in res["completed"]) or "nothing was planned"
+                st.session_state["day_message"] = f"Moved to day {res['current_day']}. Studied: {names}."
                 st.rerun()
+        if "day_message" in st.session_state:
+            st.success(st.session_state.pop("day_message"))
         cur_deadline = max(1, min(90, int(obj["deadline_day"])))
         new_dl = st.number_input("Deadline (day)", min_value=1, max_value=90, value=cur_deadline)
         if st.button("Update deadline", use_container_width=True):
@@ -199,7 +205,8 @@ with tab_plan:
                 else "#fde68a" if c["lesson"]
                 else "#e0f2fe"
             )
-            label = f"{c['name']}\\n(Due day {c['due_day']} | {c['hours']}h | {c['mastery']:.0%})"
+            when = "Studied" if c["studied"] else f"Due day {c['due_day']}"
+            label = f"{c['name']}\\n({when} | {c['hours']}h | {c['mastery']:.0%})"
             dot_lines.append(f'{json.dumps(c["name"])} [label={json.dumps(label)}, fillcolor="{color}"];')
             for p in c["prereqs"]:
                 dot_lines.append(f'{json.dumps(p)} -> {json.dumps(c["name"])};')
@@ -207,18 +214,12 @@ with tab_plan:
         st.graphviz_chart("\n".join(dot_lines))
 
         st.subheader("Today's Focus")
-        today_items = [
-            c
-            for c in concepts
-            if not c["skipped"]
-            and not c["mastered"]
-            and c["due_day"] is not None
-            and c["due_day"] <= obj["current_day"]
-        ]
-        if today_items:
-            for c in today_items:
+        by_name = {c["name"]: c for c in concepts}
+        if state["today"]:
+            for item in state["today"]:
+                c = by_name[item["name"]]
                 st.write(
-                    f"- **{c['name']}** — {c['hours']}h "
+                    f"- **{c['name']}** — {item['hours']:g}h "
                     f"(importance {c['importance']}/5, mastery {c['mastery']:.0%})"
                 )
         else:
@@ -233,6 +234,7 @@ with tab_plan:
                     "Importance": c["importance"],
                     "Hours": c["hours"],
                     "Due day": c["due_day"],
+                    "Studied": f"{min(c['studied_hours'], c['hours']):g} / {c['hours']:g} h",
                     "Mastery": f"{c['mastery']:.0%}",
                     "Verified quiz": "Yes" if c["quiz_verified"] else "Pending / Review",
                     "Skipped": c["skipped"],

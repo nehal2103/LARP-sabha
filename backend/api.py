@@ -116,6 +116,14 @@ def advance_clock(objective_id: int, body: ClockAdvance) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/objectives/{objective_id}/day/complete")
+def complete_day(objective_id: int) -> dict[str, Any]:
+    try:
+        return service.complete_day(objective_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/objectives/{objective_id}/deadline")
 def move_deadline(objective_id: int, body: DeadlineUpdate) -> dict[str, Any]:
     try:

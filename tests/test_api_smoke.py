@@ -21,6 +21,7 @@ def test_api_routes_and_objective_lifecycle(tmp_path, monkeypatch):
         "/objectives",
         "/objectives/{objective_id}/quiz",
         "/objectives/{objective_id}/clock/advance",
+        "/objectives/{objective_id}/day/complete",
         "/objectives/{objective_id}/deadline",
         "/objectives/{objective_id}/approvals",
         "/approvals/{approval_id}/decide",

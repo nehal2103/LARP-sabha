@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS concepts (
     hours REAL NOT NULL DEFAULT 2.0,
     due_day INTEGER,
     was_missed INTEGER NOT NULL DEFAULT 0,
+    studied_hours REAL NOT NULL DEFAULT 0.0,
     mastery REAL NOT NULL DEFAULT 0.0,
     attempts INTEGER NOT NULL DEFAULT 0,
     skipped INTEGER NOT NULL DEFAULT 0,
@@ -216,11 +217,16 @@ def init_db() -> None:
             DB_PATH.replace(backup)
             con = _connect()
         con.executescript(SCHEMA)
-        # Databases created before scheduled digests existed lack these columns.
-        for table in ("tasks", "logs"):
+        # Databases created by earlier versions lack these columns.
+        for table, column, definition in (
+            ("tasks", "run_id", "INTEGER"),
+            ("logs", "run_id", "INTEGER"),
+            ("concepts", "was_missed", "INTEGER NOT NULL DEFAULT 0"),
+            ("concepts", "studied_hours", "REAL NOT NULL DEFAULT 0.0"),
+        ):
             columns = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
-            if "run_id" not in columns:
-                con.execute(f"ALTER TABLE {table} ADD COLUMN run_id INTEGER")
+            if column not in columns:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         con.commit()
     finally:
         con.close()

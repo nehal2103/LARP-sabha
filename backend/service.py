@@ -72,7 +72,11 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
     weak_prereqs: list[str] = []
     if not passed:
         new_hours = round(min(float(concept["hours"]) + 0.5, 8.0), 2)
-        db.execute("UPDATE concepts SET hours=? WHERE id=?", (new_hours, concept["id"]))
+        # Leave at least the added revision unstudied, so the topic returns to the plan.
+        db.execute(
+            "UPDATE concepts SET hours=?, studied_hours=min(studied_hours, ?) WHERE id=?",
+            (new_hours, new_hours - 0.5, concept["id"]),
+        )
         prereqs = json.loads(concept["prereqs"])
         if prereqs:
             placeholders = ",".join("?" for _ in prereqs)
@@ -89,7 +93,8 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
                 weak_prereqs = [r["name"] for r in weak]
                 top_weak = weak[0]["name"]
                 db.execute(
-                    "UPDATE concepts SET hours=min(hours+0.5, 8.0) WHERE objective_id=? AND name=?",
+                    "UPDATE concepts SET hours=min(hours+0.5, 8.0), "
+                    "studied_hours=min(studied_hours, min(hours+0.5, 8.0)-0.5) WHERE objective_id=? AND name=?",
                     (objective_id, top_weak),
                 )
                 diagnosis = (
@@ -136,6 +141,43 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
     }
 
 
+def complete_day(objective_id: int) -> dict[str, Any]:
+    """Count today's planned work as studied and move to the next day.
+
+    Studied topics leave the schedule but are not marked mastered: only a passed quiz does that.
+    """
+    obj = db.query_one("SELECT * FROM objectives WHERE id=?", (objective_id,))
+    if not obj:
+        raise ValueError("Objective not found.")
+    day = int(obj["current_day"])
+    if day >= int(obj["deadline_day"]):
+        raise ValueError("The deadline has been reached. Extend it to keep planning study days.")
+    concepts = db.query("SELECT * FROM concepts WHERE objective_id=? ORDER BY pos ASC", (objective_id,))
+    if not concepts:
+        raise ValueError("Your study plan is still being built. Try again in a moment.")
+
+    today = planner.plan_today(concepts, day, float(obj["hours_per_day"]))
+    with db.transaction() as con:
+        moved = con.execute(
+            "UPDATE objectives SET current_day=?, updated_at=? WHERE id=? AND current_day=?",
+            (day + 1, time.time(), objective_id, day),
+        )
+        if moved.rowcount != 1:
+            raise ValueError("This day was already completed.")
+        for item in today:
+            con.execute(
+                "UPDATE concepts SET studied_hours=studied_hours+? WHERE objective_id=? AND name=?",
+                (item["hours"], objective_id, item["name"]),
+            )
+    db.log(
+        f"Day {day} marked complete: {', '.join(i['name'] for i in today) or 'nothing was planned'}.",
+        objective_id=objective_id,
+        category="clock",
+    )
+    sched = scheduler.replan_objective(objective_id)
+    return {"current_day": day + 1, "completed": today, "schedule": sched}
+
+
 def advance_clock(objective_id: int, days: int = 1) -> dict[str, Any]:
     """Advance simulated clock by one or more days and reschedule missed concepts."""
     obj = db.query_one("SELECT * FROM objectives WHERE id=?", (objective_id,))
@@ -152,6 +194,7 @@ def advance_clock(objective_id: int, days: int = 1) -> dict[str, Any]:
         for c in concepts
         if not c["skipped"]
         and float(c["mastery"]) < config.PASS_THRESHOLD
+        and planner.remaining_hours(c) > 0
         and c["due_day"] is not None
         and int(c["due_day"]) < new_day
     ]
@@ -319,6 +362,7 @@ def get_state(objective_id: int | None = None) -> dict[str, Any]:
             "search_provider": config.search_provider(),
             "objective": None,
             "concepts": [],
+            "today": [],
             "sources": [],
             "tasks": [],
             "approvals": [],
@@ -333,6 +377,7 @@ def get_state(objective_id: int | None = None) -> dict[str, Any]:
         c["quiz"] = json.loads(c["quiz"]) if c["quiz"] else None
         c["quiz_flags"] = json.loads(c["quiz_flags"] or "[]")
         c["skipped"] = bool(c["skipped"])
+        c["studied"] = planner.remaining_hours(c) == 0
         c["quiz_verified"] = bool(c["quiz_verified"])
         c["mastered"] = float(c["mastery"]) >= config.PASS_THRESHOLD
 
@@ -363,6 +408,7 @@ def get_state(objective_id: int | None = None) -> dict[str, Any]:
         "search_provider": config.search_provider(),
         "objective": safe_obj,
         "concepts": concepts,
+        "today": planner.plan_today(concepts, int(obj["current_day"]), float(obj["hours_per_day"])),
         "sources": sources,
         "tasks": tasks,
         "approvals": approvals,
@@ -411,7 +457,11 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
         if not c["mastered"]
         and (
             bool(c.get("was_missed"))
-            or (c["due_day"] is not None and int(c["due_day"]) < int(obj["current_day"]))
+            or (
+                not c["studied"]
+                and c["due_day"] is not None
+                and int(c["due_day"]) < int(obj["current_day"])
+            )
             or int(obj["current_day"]) >= int(obj["deadline_day"])
         )
     ]
