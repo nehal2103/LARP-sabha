@@ -297,43 +297,52 @@ def generate_study_pack(concept: str, paper_text: str, sources_text: str = "") -
     prompt = (
         f"Teach the concept '{concept}' to a student preparing to present the paper below.\n"
         "Write a clear ~220-word lesson and 3 multiple-choice questions grounded strictly in the "
-        "lesson, paper, or reference snippets. Include a short 'evidence' quote per question.\n"
+        "paper or reference source snippets (never invent claims beyond them). "
+        "Include a verbatim 'evidence' quote from the paper or sources per question.\n"
         'Return JSON: {"lesson":str,"quiz":[{"q":str,"options":[str,str,str],"answer":int,'
         '"evidence":str}]}\n\n'
-        + wrap_untrusted("paper", paper_text, max_chars=5000)
-        + ("\n\n" + wrap_untrusted("sources", sources_text, max_chars=3000) if sources_text else "")
+        + wrap_untrusted("paper", paper_text, max_chars=8000)
+        + ("\n\n" + wrap_untrusted("sources", sources_text, max_chars=4000) if sources_text else "")
     )
     return validate_study_pack(ask_json(prompt))
 
 
 def verify_quiz_item(item: dict[str, Any], source_text: str, concept: str) -> dict[str, Any]:
-    """Verify a quiz question and marked answer against source text."""
+    """Verify a quiz question and marked answer strictly against paper and source text."""
     _maybe_inject_ai_failure()
+    if not (source_text or "").strip():
+        return {
+            "supported": False,
+            "reason": "No paper or external source text available for independent verification.",
+        }
     if config.is_mock_mode():
         if db.pop_flag("fail_next_verify", False):
             return {
                 "supported": False,
                 "reason": "Injected check failure: marked answer not supported by source excerpt.",
             }
-        # Simple deterministic check: answer index must be valid and option text non-empty
         q_text = item.get("q", "").lower()
         answer_text = item["options"][item["answer"]].lower()
         evidence = item.get("evidence", "").lower()
         if "unsupported" in q_text or not answer_text.strip():
-            return {"supported": False, "reason": "No supporting text found in source."}
+            return {"supported": False, "reason": "No supporting text found in paper or sources."}
         if evidence and len(evidence) >= 10:
-            return {"supported": True, "reason": "Answer aligns with cited evidence snippet."}
-        return {"supported": concept.lower().split()[0] in (source_text or "").lower(), "reason": "Checked against lesson text."}
+            return {"supported": True, "reason": "Answer aligns with cited evidence from paper/sources."}
+        return {
+            "supported": concept.lower().split()[0] in source_text.lower(),
+            "reason": "Checked against paper and open source text only.",
+        }
 
     prompt = (
         f"Verify whether the marked correct answer for this quiz question on '{concept}' "
-        "is factually supported by the source text below.\n"
+        "is factually supported by the authoritative paper and reference sources below. "
+        "Do NOT assume claims outside these sources are true.\n"
         'Return JSON: {"supported":bool,"reason":str}\n\n'
         f"QUESTION: {item['q']}\n"
         f"OPTIONS: {json.dumps(item['options'])}\n"
         f"MARKED_ANSWER_INDEX: {item['answer']}\n"
         f"MARKED_ANSWER_TEXT: {item['options'][item['answer']]}\n\n"
-        + wrap_untrusted("source", source_text, max_chars=6000)
+        + wrap_untrusted("paper_and_sources", source_text, max_chars=12000)
     )
     return validate_verification(ask_json(prompt))
 
@@ -345,7 +354,7 @@ def regenerate_quiz_item(
     _maybe_inject_ai_failure()
     if config.is_mock_mode():
         return {
-            "q": f"[Regenerated] Which concept detail matches the study guide for {concept}?",
+            "q": f"[Regenerated] Which detail about {concept} is supported by the paper or sources?",
             "options": [
                 "An unverified claim outside the source",
                 f"Core intuition and notation for {concept.lower()}",
@@ -357,10 +366,10 @@ def regenerate_quiz_item(
     prompt = (
         f"The previous quiz question for '{concept}' was rejected because: {reason}\n"
         "Write one replacement multiple-choice question whose marked answer is strictly supported "
-        "by the source text below. Include a verbatim 'evidence' quote.\n"
+        "by the authoritative paper and reference sources below. Include a verbatim 'evidence' quote.\n"
         'Return JSON: {"q":str,"options":[str,str,str],"answer":int,"evidence":str}\n\n'
         + f"REJECTED_QUESTION: {failed_item.get('q', '')}\n\n"
-        + wrap_untrusted("source", source_text, max_chars=6000)
+        + wrap_untrusted("paper_and_sources", source_text, max_chars=12000)
     )
     return validate_quiz_item(ask_json(prompt))
 

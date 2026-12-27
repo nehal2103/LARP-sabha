@@ -7,6 +7,10 @@ from typing import Any
 
 from backend.config import PASS_THRESHOLD
 
+MAX_SKIP_IMPORTANCE = 2   # Only genuinely minor optional topics (1-2/5) may be proposed to skip
+MAX_SKIP_HOURS = 2.0      # Never propose skipping a long/time-intensive topic
+MAX_SKIP_TIME_SHARE = 0.25  # Never propose skipping >= 25% of the active study plan
+
 
 def build_graph(raw_concepts: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
     """Normalize concepts, remove prerequisite cycles, and return topological order.
@@ -106,6 +110,10 @@ def compute_schedule(
 ) -> dict[str, Any]:
     """Assign due days respecting dependencies, importance, and available hours.
 
+    Core concepts (importance >= 4 or tied for highest importance) are never
+    proposed for skipping — the paper's main topic must stay in the plan even
+    when it is a leaf node with no dependents.
+
     Returns:
         {
           "due_days": {concept_name: due_day},
@@ -113,6 +121,7 @@ def compute_schedule(
           "total_remaining_hours": float,
           "capacity_hours": float,
           "skip_proposal": concept_name | None,
+          "skip_blocked_reason": str | None,
         }
     """
     hpd = max(0.25, float(hours_per_day))
@@ -140,13 +149,39 @@ def compute_schedule(
 
     shortfall = round(max(0.0, used_hours - capacity), 2)
     skip_proposal: str | None = None
+    skip_blocked_reason: str | None = None
     if shortfall > 0:
         needed_by_others = {p for c in active for p in c["prereqs"]}
         leaves = [c for c in todo if c["name"] not in needed_by_others]
-        if leaves:
-            # Lowest importance first, then highest hours saved, then latest position
-            candidate = min(leaves, key=lambda c: (int(c["importance"]), -float(c["hours"]), -int(c["pos"])))
+        max_imp = max((int(c["importance"]) for c in active), default=5)
+        total_active_hours = sum(float(c["hours"]) for c in active) or 1.0
+        # Only genuinely minor, quick optional leaves may ever be suggested for skipping:
+        # never core/moderate topics (importance >= 3) and never long/heavy topics.
+        skippable = [
+            c
+            for c in leaves
+            if int(c["importance"]) <= MAX_SKIP_IMPORTANCE
+            and int(c["importance"]) < max_imp
+            and float(c["hours"]) <= MAX_SKIP_HOURS
+            and (float(c["hours"]) / total_active_hours) < MAX_SKIP_TIME_SHARE
+        ]
+        if skippable:
+            # Prefer lowest importance and smallest optional detour (never longest!)
+            candidate = min(
+                skippable, key=lambda c: (int(c["importance"]), float(c["hours"]), -int(c["pos"]))
+            )
             skip_proposal = candidate["name"]
+        elif leaves:
+            skip_blocked_reason = (
+                "No minor optional topic can be safely skipped without dropping an important or "
+                "substantial part of the paper (importance ≥ 3, > 2h, or ≥ 25% of study time). "
+                "Extend the deadline or increase daily study hours instead."
+            )
+        elif todo:
+            skip_blocked_reason = (
+                "No leaf concept is available to skip without breaking prerequisite dependencies. "
+                "Extend the deadline or increase daily study hours instead."
+            )
 
     return {
         "due_days": due_days,
@@ -154,6 +189,7 @@ def compute_schedule(
         "total_remaining_hours": round(used_hours, 2),
         "capacity_hours": capacity,
         "skip_proposal": skip_proposal,
+        "skip_blocked_reason": skip_blocked_reason,
     }
 
 
@@ -178,5 +214,5 @@ def check_scheduling_correctness(tasks: list[dict[str, Any]]) -> dict[str, Any]:
                         "reason": f"dependency status is {dep['status']}",
                     }
                 )
-    rate = 1.0 if checked == 0 else round((checked - len({v["task_id"] for v in violations})) / checked, 3)
+    rate = None if checked == 0 else round((checked - len({v["task_id"] for v in violations})) / checked, 3)
     return {"checked": checked, "violations": violations, "rate": rate}

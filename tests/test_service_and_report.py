@@ -45,15 +45,30 @@ def test_failed_quiz_diagnoses_weak_prerequisite_and_replans(temp_db):
     assert attn_after["hours"] == attn["hours"] + 0.5
 
 
-def test_move_deadline_earlier_and_approve_skip(temp_db):
+def test_move_deadline_earlier_protects_main_topic_and_skips_optional_leaf(temp_db):
     obj = service.create_objective("Tight Deadline", "sample paper", 7, 2.0)
     oid = obj["id"]
     _run_all(oid)
 
-    # Move deadline earlier -> shortfall & pending skip_concept approval
+    # In the mock graph, Transformer architecture (importance 5) is the only leaf:
+    # the agent must REFUSE to propose skipping the paper's main topic!
     moved = service.move_deadline(oid, 2)
     assert moved["schedule"]["shortfall_hours"] > 0
-    assert moved["schedule"]["skip_proposal"] is not None
+    assert moved["schedule"]["skip_proposal"] is None
+    assert moved["schedule"]["skip_blocked_reason"] is not None
+    assert db.query_one(
+        "SELECT * FROM approvals WHERE objective_id=? AND kind='skip_concept' AND status='pending'",
+        (oid,),
+    ) is None
+
+    # When a minor, short optional leaf exists (importance 2, 1.0h), it IS proposed for approval
+    db.execute(
+        "INSERT INTO concepts(objective_id, name, pos, prereqs, importance, hours) "
+        "VALUES(?, 'Optional historical note', 99, '[]', 2, 1.0)",
+        (oid,),
+    )
+    sched = service.scheduler.replan_objective(oid)
+    assert sched["skip_proposal"] == "Optional historical note"
 
     ap = db.query_one(
         "SELECT * FROM approvals WHERE objective_id=? AND kind='skip_concept' AND status='pending'",
@@ -92,11 +107,32 @@ def test_simulated_clock_and_readiness_report_metrics(temp_db):
     assert m["autonomous_completion_rate"] == 1.0
     assert m["scheduling_correctness_rate"] == 1.0
     assert m["deadline_adherence_rate"] == 1.0
-    assert m["recovery_rate"] == 1.0
+    assert m["recovery_rate"] is None  # no interruptions happened yet -> N/A, not fake 100%
 
     md = service.format_report_markdown(report)
     assert "Ready to present" in md
-    assert "Autonomous completion rate" in md
+    assert "Readiness Summary" in md
+    assert "PS09" not in md
+
+
+def test_report_flags_zero_mastery_and_tracks_overdue_concepts(temp_db):
+    obj = service.create_objective("Honest Metrics", "sample paper", 7, 2.0)
+    oid = obj["id"]
+    _run_all(oid)
+
+    report = service.get_readiness_report(oid)
+    assert report["mastered_count"] == 0
+    assert report["student_mastery_rate"] == 0.0
+    assert report["metrics"]["autonomous_completion_rate"] == 1.0
+    assert report["metrics"]["recovery_rate"] is None
+    assert report["summary_note"] is not None
+    assert "0/6" in report["summary_note"]
+
+    # Advance simulated clock past early due days without mastering anything
+    service.advance_clock(oid, days=2)
+    later = service.get_readiness_report(oid)
+    assert later["overdue_concepts"]
+    assert later["metrics"]["study_deadline_adherence_rate"] == 0.0
 
 
 def test_missing_source_approval_accepts_user_url(temp_db):

@@ -98,6 +98,18 @@ def replan_objective(objective_id: int) -> dict[str, Any]:
     )
 
     proposal = sched["skip_proposal"]
+    # Clear stale pending skip proposals that are no longer recommended (e.g. core topics or shortfall resolved)
+    stale_skips = db.query(
+        "SELECT id, concept FROM approvals WHERE objective_id=? AND kind='skip_concept' AND status='pending'",
+        (objective_id,),
+    )
+    for row in stale_skips:
+        if row["concept"] != proposal:
+            db.execute(
+                "UPDATE approvals SET status='rejected', decision_note=?, resolved_at=? WHERE id=?",
+                ("Superseded by replan (no longer a safe skip candidate).", now, row["id"]),
+            )
+
     if proposal:
         existing = db.query_one(
             "SELECT id FROM approvals WHERE objective_id=? AND kind='skip_concept' "
@@ -107,7 +119,7 @@ def replan_objective(objective_id: int) -> dict[str, Any]:
         if not existing:
             summary = (
                 f"Plan is short by {sched['shortfall_hours']:.1f}h. "
-                f"Approve skipping '{proposal}' (lowest-priority leaf concept)?"
+                f"Approve skipping '{proposal}' (lowest-priority optional leaf)?"
             )
             db.execute(
                 "INSERT INTO approvals(objective_id, kind, concept, summary, details, status, created_at) "
@@ -123,6 +135,13 @@ def replan_objective(objective_id: int) -> dict[str, Any]:
                 ),
             )
             db.log(summary, objective_id=objective_id, level="warning", category="approval")
+    elif sched.get("skip_blocked_reason"):
+        db.log(
+            f"Short by {sched['shortfall_hours']:.1f}h. {sched['skip_blocked_reason']}",
+            objective_id=objective_id,
+            level="warning",
+            category="replan",
+        )
     return sched
 
 
@@ -282,14 +301,27 @@ def _handle_prepare_lesson(task: dict[str, Any], obj: dict[str, Any]) -> dict[st
 def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, Any]:
     concept = task["concept"]
     row = db.query_one(
-        "SELECT lesson, quiz, skipped FROM concepts WHERE objective_id=? AND name=?",
+        "SELECT quiz, skipped FROM concepts WHERE objective_id=? AND name=?",
         (obj["id"], concept),
     )
     if not row or row["skipped"] or not row["quiz"]:
         return {"skipped": True}
 
     quiz = json.loads(row["quiz"])
-    source_blob = (row["lesson"] or "") + "\n\n" + obj["paper_text"][:4000] + "\n\n" + _sources_text(obj["id"], concept)
+    # Verify STRICTLY against authoritative paper text and verified open sources —
+    # never against the generated lesson, to avoid circular self-approval.
+    paper_excerpt = (obj["paper_text"] or "").strip()[:10000]
+    sources_excerpt = _sources_text(obj["id"], concept).strip()
+    source_blob = "\n\n".join(part for part in (paper_excerpt, sources_excerpt) if part)
+
+    if not source_blob:
+        flag = "No paper text or external sources available to independently verify quiz answers."
+        db.execute(
+            "UPDATE concepts SET quiz_verified=0, quiz_flags=? WHERE objective_id=? AND name=?",
+            (json.dumps([flag]), obj["id"], concept),
+        )
+        db.log(f"Quiz for '{concept}' left unverified: {flag}", objective_id=obj["id"], level="warning", category="verify")
+        return {"kept": len(quiz), "regenerated": 0, "verified": False, "flags": [flag]}
 
     verified_quiz: list[dict[str, Any]] = []
     flags: list[str] = []
@@ -304,7 +336,7 @@ def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, 
             if verdict["supported"]:
                 ok = True
                 break
-            last_reason = verdict["reason"] or "Unsupported by source text."
+            last_reason = verdict["reason"] or "Unsupported by paper or sources."
             if attempt < config.MAX_QUIZ_REGEN:
                 regenerations += 1
                 db.record_recovery(
@@ -333,22 +365,23 @@ def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, 
                 category="verify",
             )
 
+    all_verified = bool(verified_quiz)
     if not verified_quiz and quiz:
-        # Keep a clearly flagged safe fallback self-check so the student is never blocked
-        fallback = llm.fallback_study_pack(concept)["quiz"]
-        verified_quiz = fallback
-        flags.append("Replaced all unsupported questions with safe self-check fallback.")
+        # Leave unverified flag honestly instead of claiming verified against a fallback checklist
+        verified_quiz = llm.fallback_study_pack(concept)["quiz"]
+        flags.append("All generated questions lacked source support; replaced with unverified self-check.")
 
     db.execute(
-        "UPDATE concepts SET quiz=?, quiz_verified=1, quiz_flags=? WHERE objective_id=? AND name=?",
-        (json.dumps(verified_quiz), json.dumps(flags), obj["id"], concept),
+        "UPDATE concepts SET quiz=?, quiz_verified=?, quiz_flags=? WHERE objective_id=? AND name=?",
+        (json.dumps(verified_quiz), int(all_verified), json.dumps(flags), obj["id"], concept),
     )
     db.log(
-        f"Verified quiz for '{concept}': {len(verified_quiz)} kept, {regenerations} regenerated.",
+        f"Checked quiz for '{concept}' against paper & sources: {len(verified_quiz)} kept, "
+        f"{regenerations} regenerated.",
         objective_id=obj["id"],
         category="verify",
     )
-    return {"kept": len(verified_quiz), "regenerated": regenerations, "flags": flags}
+    return {"kept": len(verified_quiz), "regenerated": regenerations, "verified": all_verified, "flags": flags}
 
 
 def next_runnable_task(objective_id: int | None = None) -> dict[str, Any] | None:

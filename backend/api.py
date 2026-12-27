@@ -1,7 +1,7 @@
-"""FastAPI backend for the Paper Prerequisite Tutor Agent (PS09).
+"""FastAPI backend for Paper Prep Tutor.
 
-On startup, initializes SQLite, recovers any tasks left in 'running' state after a
-forced stop/restart, and launches the background scheduler loop.
+On startup, initializes SQLite, recovers any interrupted tasks left in 'running'
+state after a restart, and starts the task execution loop.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ async def lifespan(_app: FastAPI):
         bg_scheduler.stop()
 
 
-app = FastAPI(title="Paper Prerequisite Tutor Agent", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Paper Prep Tutor", version="1.0.0", lifespan=lifespan)
 
 
 class ObjectiveCreate(BaseModel):
@@ -61,10 +61,6 @@ class ApprovalRequest(BaseModel):
 class ApprovalDecision(BaseModel):
     approved: bool
     note: str = ""
-
-
-class FailureInjection(BaseModel):
-    kind: str = Field(pattern="^(ai|verify|source)$")
 
 
 @app.get("/health")
@@ -142,25 +138,6 @@ def retry_task(task_id: int) -> dict[str, Any]:
 @app.post("/scheduler/step")
 def step_once(objective_id: int | None = None) -> dict[str, bool]:
     return {"worked": scheduler.step(objective_id)}
-
-
-@app.post("/debug/inject-failure")
-def inject_failure(body: FailureInjection) -> dict[str, Any]:
-    flag_map = {
-        "ai": "fail_next_ai",
-        "verify": "fail_next_verify",
-        "source": "fail_next_source",
-    }
-    flag = flag_map[body.kind]
-    db.set_flag(flag, True)
-    obj = db.active_objective()
-    db.log(
-        f"Failure injection armed: next '{body.kind}' step will fail.",
-        objective_id=obj["id"] if obj else None,
-        level="warning",
-        category="debug",
-    )
-    return {"armed": body.kind}
 
 
 @app.get("/report")

@@ -128,3 +128,59 @@ def test_quiz_verification_regenerates_unsupported_and_caps_retries(temp_db, mon
     assert row["quiz_verified"] == 1
     assert len(kept) == 1
     assert any("discarded" in f.lower() for f in flags)
+
+
+def test_verify_quiz_excludes_generated_lesson_and_requires_ground_truth(temp_db, monkeypatch):
+    obj = service.create_objective("Non-Circular", "AUTHORITATIVE_PAPER_TEXT", 7, 2.0)
+    oid = obj["id"]
+    assert scheduler.step(oid) is True
+    target = db.query_one("SELECT name FROM concepts WHERE objective_id=? LIMIT 1", (oid,))["name"]
+
+    # Put a hallucinated sentinel ONLY inside the generated lesson
+    db.execute(
+        "UPDATE concepts SET lesson='HALLUCINATED_LESSON_SENTINEL', quiz=? WHERE objective_id=? AND name=?",
+        (
+            json.dumps([{"q": "Q1?", "options": ["A", "B"], "answer": 0, "evidence": "AUTHORITATIVE_PAPER_TEXT"}]),
+            oid,
+            target,
+        ),
+    )
+    # Mark prerequisites/sources done so verify_quiz runs immediately
+    db.execute(
+        "UPDATE tasks SET status='done' WHERE objective_id=? AND kind!='verify_quiz'", (oid,)
+    )
+    db.execute(
+        "UPDATE tasks SET status='skipped' WHERE objective_id=? AND kind='verify_quiz' AND concept!=?",
+        (oid, target),
+    )
+
+    seen_sources: list[str] = []
+
+    def spy_verify(item, source_text, concept):
+        seen_sources.append(source_text)
+        return {"supported": True, "reason": "checked"}
+
+    monkeypatch.setattr(llm, "verify_quiz_item", spy_verify)
+    assert scheduler.step(oid) is True
+    assert seen_sources
+    assert "AUTHORITATIVE_PAPER_TEXT" in seen_sources[0]
+    assert "HALLUCINATED_LESSON_SENTINEL" not in seen_sources[0]
+
+    # When paper text AND sources are both empty, quiz must stay unverified (never self-approved)
+    obj2 = service.create_objective("No Sources", "", 7, 2.0)
+    oid2 = obj2["id"]
+    assert scheduler.step(oid2) is True
+    t2 = db.query_one("SELECT name FROM concepts WHERE objective_id=? LIMIT 1", (oid2,))["name"]
+    db.execute(
+        "UPDATE concepts SET lesson='GENERATED_ONLY', quiz=? WHERE objective_id=? AND name=?",
+        (json.dumps([{"q": "Q1?", "options": ["A", "B"], "answer": 0, "evidence": "some text"}]), oid2, t2),
+    )
+    db.execute("UPDATE tasks SET status='done' WHERE objective_id=? AND kind!='verify_quiz'", (oid2,))
+    db.execute(
+        "UPDATE tasks SET status='skipped' WHERE objective_id=? AND kind='verify_quiz' AND concept!=?",
+        (oid2, t2),
+    )
+    assert scheduler.step(oid2) is True
+    r2 = db.query_one("SELECT quiz_verified, quiz_flags FROM concepts WHERE objective_id=? AND name=?", (oid2, t2))
+    assert r2["quiz_verified"] == 0
+    assert json.loads(r2["quiz_flags"])

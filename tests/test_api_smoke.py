@@ -26,11 +26,11 @@ def test_api_routes_and_objective_lifecycle(tmp_path, monkeypatch):
         "/approvals/{approval_id}/decide",
         "/tasks/{task_id}/retry",
         "/scheduler/step",
-        "/debug/inject-failure",
         "/report",
         "/report.md",
     ):
         assert expected in paths
+    assert "/debug/inject-failure" not in paths
 
     assert api.health() == {"status": "ok"}
 
@@ -45,4 +45,6 @@ def test_api_routes_and_objective_lifecycle(tmp_path, monkeypatch):
 
     rep = api.get_report(oid)
     assert rep["metrics"]["autonomous_completion_rate"] == 1.0
-    assert "Autonomous completion rate" in api.get_report_markdown(oid)
+    md = api.get_report_markdown(oid)
+    assert "Readiness Summary" in md
+    assert "PS09" not in md

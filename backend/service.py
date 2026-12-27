@@ -110,6 +110,7 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
             category="quiz",
         )
     else:
+        db.execute("UPDATE concepts SET was_missed=0 WHERE id=?", (concept["id"],))
         db.log(
             f"{concept_name}: {score:.0%}. Mastered!",
             objective_id=objective_id,
@@ -159,6 +160,11 @@ def advance_clock(objective_id: int, days: int = 1) -> dict[str, Any]:
         (new_day, time.time(), objective_id),
     )
     if missed:
+        placeholders = ",".join("?" for _ in missed)
+        db.execute(
+            f"UPDATE concepts SET was_missed=1 WHERE objective_id=? AND name IN ({placeholders})",
+            (objective_id, *missed),
+        )
         db.log(
             f"Simulated clock -> Day {new_day}. Missed: {', '.join(missed)}. Rescheduled.",
             objective_id=objective_id,
@@ -393,45 +399,79 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
         3,
     ) if active_concepts else 0.0
 
-    # 1. Autonomous completion rate
+    # Student mastery & study-deadline adherence (separate from agent prep!)
+    student_mastery_rate = (
+        round(len(mastered) / len(active_concepts), 3) if active_concepts else None
+    )
+    overdue_concepts = [
+        c["name"]
+        for c in active_concepts
+        if not c["mastered"]
+        and (
+            bool(c.get("was_missed"))
+            or (c["due_day"] is not None and int(c["due_day"]) < int(obj["current_day"]))
+            or int(obj["current_day"]) >= int(obj["deadline_day"])
+        )
+    ]
+    study_measured = [c for c in active_concepts if c["mastered"] or c["name"] in overdue_concepts]
+    study_on_time = [c for c in study_measured if c["name"] not in overdue_concepts]
+    study_deadline_adherence = (
+        round(len(study_on_time) / len(study_measured), 3) if study_measured else None
+    )
+
+    # 1. Agent autonomous prep completion rate (NOT student mastery!)
     eligible_tasks = [t for t in tasks if t["status"] != "skipped"]
     auto_done = [t for t in eligible_tasks if t["status"] == "done" and not t["needed_human"]]
     done_tasks = [t for t in eligible_tasks if t["status"] == "done"]
-    auto_rate = round(len(auto_done) / len(eligible_tasks), 3) if eligible_tasks else 0.0
+    auto_rate = round(len(auto_done) / len(eligible_tasks), 3) if eligible_tasks else None
 
-    # 2. Recovery from interruptions
+    # 2. Recovery from interruptions (None / N/A when no recovery events occurred)
     recoveries = db.query("SELECT * FROM recovery_events WHERE objective_id=? ORDER BY id DESC", (oid,))
     resumes = sum(1 for r in recoveries if r["kind"] == "resume")
     retries = sum(1 for r in recoveries if r["kind"] == "retry")
     fallbacks = sum(1 for r in recoveries if r["kind"] == "fallback")
     quiz_regens = sum(1 for r in recoveries if r["kind"] == "quiz_regeneration")
     recovery_succeeded = sum(1 for r in recoveries if r["succeeded"])
-    recovery_rate = round(recovery_succeeded / len(recoveries), 3) if recoveries else 1.0
+    recovery_rate = round(recovery_succeeded / len(recoveries), 3) if recoveries else None
 
-    # 3. Scheduling correctness
+    # 3. Scheduling correctness (None / N/A when no tasks have run yet)
     sched_check = planner.check_scheduling_correctness(tasks)
 
-    # 4. Deadline adherence
+    # 4. Prep deadline adherence (None / N/A when no completed tasks have a due day)
     measured_deadline = [t for t in done_tasks if t["on_time"] is not None]
     on_time_count = sum(1 for t in measured_deadline if t["on_time"])
-    adherence_rate = round(on_time_count / len(measured_deadline), 3) if measured_deadline else 1.0
+    prep_adherence_rate = (
+        round(on_time_count / len(measured_deadline), 3) if measured_deadline else None
+    )
 
     # 5. Human interventions
     interventions = db.query("SELECT * FROM interventions WHERE objective_id=? ORDER BY id DESC", (oid,))
 
-    if readiness_score >= 0.85 and not gaps:
+    if not active_concepts:
+        verdict = "Preparing study plan"
+    elif readiness_score >= 0.85 and not gaps:
         verdict = "Ready to present"
     elif readiness_score >= 0.6:
         verdict = "Mostly ready — close remaining gaps"
     else:
         verdict = "Needs more preparation"
 
+    summary_note: str | None = None
+    if auto_rate == 1.0 and active_concepts and len(mastered) == 0:
+        summary_note = (
+            f"Your study plan is ready ({len(active_concepts)} concepts), and you have mastered "
+            f"0/{len(active_concepts)} so far. Take the concept quizzes to measure your readiness."
+        )
+
     return {
         "objective": obj,
         "verdict": verdict,
+        "summary_note": summary_note,
         "readiness_score": readiness_score,
         "mastered_count": len(mastered),
         "active_count": len(active_concepts),
+        "student_mastery_rate": student_mastery_rate,
+        "overdue_concepts": overdue_concepts,
         "skipped_concepts": skipped_concepts,
         "gaps": gaps,
         "unverified_quizzes": unverified_quizzes,
@@ -447,15 +487,24 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
             "quiz_regenerations": quiz_regens,
             "recovery_events_count": len(recoveries),
             "scheduling_correctness_rate": sched_check["rate"],
+            "scheduling_checked": sched_check["checked"],
             "scheduling_violations": sched_check["violations"],
-            "deadline_adherence_rate": adherence_rate,
+            "deadline_adherence_rate": prep_adherence_rate,
+            "prep_deadline_adherence_rate": prep_adherence_rate,
             "tasks_on_time": on_time_count,
             "tasks_deadline_measured": len(measured_deadline),
+            "study_deadline_adherence_rate": study_deadline_adherence,
+            "study_on_time": len(study_on_time),
+            "study_deadline_measured": len(study_measured),
             "human_interventions_count": len(interventions),
             "human_interventions": interventions,
         },
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+
+
+def _fmt_pct(value: float | None, na_label: str = "N/A") -> str:
+    return na_label if value is None else f"{value:.0%}"
 
 
 def format_report_markdown(report: dict[str, Any]) -> str:
@@ -465,27 +514,30 @@ def format_report_markdown(report: dict[str, Any]) -> str:
     obj = report["objective"]
     m = report["metrics"]
     lines = [
-        f"# Readiness Report — {obj['title']}",
+        f"# Study Readiness Report — {obj['title']}",
         "",
         f"- **Generated:** {report['generated_at']}",
-        f"- **Clock:** Day {obj['current_day']} of {obj['deadline_day']} ({obj['hours_per_day']:.1f} h/day)",
+        f"- **Progress:** Day {obj['current_day']} of {obj['deadline_day']} ({obj['hours_per_day']:.1f} h/day)",
+        "",
+        "## Readiness Summary",
+        "",
         f"- **Readiness Score:** {report['readiness_score']:.0%} — **{report['verdict']}**",
-        f"- **Concepts Mastered:** {report['mastered_count']}/{report['active_count']}",
+        f"- **Concepts Mastered:** {report['mastered_count']}/{report['active_count']} ({_fmt_pct(report['student_mastery_rate'])})",
+        f"- **Study Deadline Adherence:** {_fmt_pct(m['study_deadline_adherence_rate'], 'N/A (no due concepts yet)')} ({m['study_on_time']}/{m['study_deadline_measured']} on time)",
+        f"- **Overdue Unmastered Concepts:** {', '.join(report['overdue_concepts']) or 'None'}",
         f"- **Skipped Concepts:** {', '.join(report['skipped_concepts']) or 'None'}",
-        "",
-        "## PS09 Metrics",
-        "",
-        "| Criterion | Measure |",
-        "|---|---|",
-        f"| Autonomous completion rate | {m['autonomous_completion_rate']:.0%} ({m['tasks_auto_done']}/{m['tasks_total']} tasks) |",
-        f"| Recovery from interruptions | {m['recovery_rate']:.0%} ({m['resumes']} resumes, {m['retries']} retries, {m['fallbacks']} fallbacks, {m['quiz_regenerations']} quiz regens) |",
-        f"| Scheduling correctness | {m['scheduling_correctness_rate']:.0%} ({len(m['scheduling_violations'])} violations) |",
-        f"| Deadline adherence | {m['deadline_adherence_rate']:.0%} ({m['tasks_on_time']}/{m['tasks_deadline_measured']} on time) |",
-        f"| Human interventions | {m['human_interventions_count']} |",
+    ]
+    if report["unverified_quizzes"]:
+        lines.append(
+            f"- **Quizzes Needing Review Against Paper:** {', '.join(report['unverified_quizzes'])}"
+        )
+    if report.get("summary_note"):
+        lines.extend(["", f"> **Note:** {report['summary_note']}"])
+    lines.extend([
         "",
         "## Remaining Gaps",
         "",
-    ]
+    ])
     if report["gaps"]:
         for g in report["gaps"]:
             lines.append(f"- **{g['name']}** — mastery {g['mastery']:.0%}, due day {g['due_day']}, {g['hours']}h")
@@ -493,7 +545,7 @@ def format_report_markdown(report: dict[str, Any]) -> str:
         lines.append("- None! All active concepts mastered.")
 
     if m["human_interventions"]:
-        lines.extend(["", "## Human Interventions", ""])
+        lines.extend(["", "## Plan Changes & Approvals", ""])
         for iv in m["human_interventions"]:
             lines.append(f"- `{iv['kind']}`: {iv['reason']}")
     return "\n".join(lines) + "\n"

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS concepts (
     importance INTEGER NOT NULL DEFAULT 3,
     hours REAL NOT NULL DEFAULT 2.0,
     due_day INTEGER,
+    was_missed INTEGER NOT NULL DEFAULT 0,
     mastery REAL NOT NULL DEFAULT 0.0,
     attempts INTEGER NOT NULL DEFAULT 0,
     skipped INTEGER NOT NULL DEFAULT 0,
@@ -159,6 +160,9 @@ def init_db() -> None:
             DB_PATH.replace(backup)
             con = _connect()
         con.executescript(SCHEMA)
+        concept_cols = {r[1] for r in con.execute("PRAGMA table_info(concepts)").fetchall()}
+        if concept_cols and "was_missed" not in concept_cols:
+            con.execute("ALTER TABLE concepts ADD COLUMN was_missed INTEGER NOT NULL DEFAULT 0")
         con.commit()
     finally:
         con.close()

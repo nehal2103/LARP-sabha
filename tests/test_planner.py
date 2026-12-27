@@ -34,13 +34,26 @@ def test_compute_schedule_detects_shortfall_and_proposes_lowest_leaf():
     concepts = [
         {"name": "Root", "pos": 0, "prereqs": [], "importance": 1, "hours": 3.0, "mastery": 0.0, "skipped": 0},
         {"name": "Core", "pos": 1, "prereqs": ["Root"], "importance": 5, "hours": 3.0, "mastery": 0.0, "skipped": 0},
-        {"name": "Bonus", "pos": 2, "prereqs": ["Root"], "importance": 2, "hours": 2.0, "mastery": 0.0, "skipped": 0},
+        {"name": "HeavyLeaf", "pos": 2, "prereqs": ["Root"], "importance": 2, "hours": 3.0, "mastery": 0.0, "skipped": 0},
+        {"name": "MinorSideNote", "pos": 3, "prereqs": ["Root"], "importance": 2, "hours": 1.0, "mastery": 0.0, "skipped": 0},
     ]
     sched = planner.compute_schedule(concepts, current_day=0, deadline_day=3, hours_per_day=2.0)
-    assert sched["shortfall_hours"] == 2.0
-    # Root has lowest importance (1) but is NOT a leaf because Core and Bonus depend on it.
-    assert sched["skip_proposal"] == "Bonus"
+    assert sched["shortfall_hours"] == 4.0
+    # Root is not a leaf; HeavyLeaf is 3h (long/heavy); MinorSideNote is minor & short (1h, 10% of plan)
+    assert sched["skip_proposal"] == "MinorSideNote"
     assert sched["due_days"]["Core"] >= sched["due_days"]["Root"]
+
+
+def test_compute_schedule_blocks_skip_for_moderate_or_heavy_topics():
+    concepts = [
+        {"name": "CoreA", "pos": 0, "prereqs": [], "importance": 5, "hours": 3.0, "mastery": 0.0, "skipped": 0},
+        {"name": "ModerateLeaf", "pos": 1, "prereqs": ["CoreA"], "importance": 3, "hours": 1.0, "mastery": 0.0, "skipped": 0},
+        {"name": "LongMinorLeaf", "pos": 2, "prereqs": ["CoreA"], "importance": 2, "hours": 3.0, "mastery": 0.0, "skipped": 0},
+    ]
+    sched = planner.compute_schedule(concepts, current_day=0, deadline_day=2, hours_per_day=2.0)
+    assert sched["shortfall_hours"] == 3.0
+    assert sched["skip_proposal"] is None
+    assert sched["skip_blocked_reason"] is not None
 
 
 def test_check_scheduling_correctness_catches_violation():
@@ -54,3 +67,20 @@ def test_check_scheduling_correctness_catches_violation():
     assert len(res["violations"]) == 1
     assert res["violations"][0]["task_id"] == 2
     assert res["rate"] == 0.5
+
+
+def test_check_scheduling_correctness_returns_none_when_unmeasured():
+    assert planner.check_scheduling_correctness([])["rate"] is None
+
+
+def test_compute_schedule_never_proposes_skipping_main_paper_topic():
+    concepts = [
+        {"name": "Vectors", "pos": 0, "prereqs": [], "importance": 5, "hours": 3.0, "mastery": 0.0, "skipped": 0},
+        {"name": "Attention", "pos": 1, "prereqs": ["Vectors"], "importance": 5, "hours": 3.0, "mastery": 0.0, "skipped": 0},
+        {"name": "Transformer architecture", "pos": 2, "prereqs": ["Attention"], "importance": 5, "hours": 3.0, "mastery": 0.0, "skipped": 0},
+    ]
+    sched = planner.compute_schedule(concepts, current_day=0, deadline_day=2, hours_per_day=2.0)
+    assert sched["shortfall_hours"] == 5.0
+    assert sched["skip_proposal"] is None
+    assert sched["skip_blocked_reason"] is not None
+    assert "important" in sched["skip_blocked_reason"].lower()
