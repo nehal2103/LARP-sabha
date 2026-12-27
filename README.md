@@ -1,54 +1,58 @@
-# TrustTrace
+# Paper Prerequisite Tutor Agent (PS09)
 
-A safety layer that checks an AI finance agent's actions before they run. Start with the [project plan](docs/TEAM_PLAN.md) and the [architecture diagram](docs/architecture.png).
+Autonomous Background Task Execution Agent that takes a research paper, deadline, and daily
+study hours, extracts prerequisite concepts, builds a cycle-free dependency graph, finds open
+learning material, schedules and prepares verified study packs in the background, adapts to
+quiz results, and produces a readiness report with PS09 evaluation metrics.
 
-## Run the gateway (Windows)
+## Architecture
 
-```powershell
+- **Backend:** Python, FastAPI (`backend/api.py`) with background scheduler loop
+- **State:** SQLite (`tutor.db`, WAL mode) — objectives, concepts, sources, tasks, mastery events, approvals, interventions, recovery events, logs
+- **Planner:** Plain Python (`backend/planner.py`) — cycle removal, topological ordering, priority/dependency/hours scheduling, leaf skip proposals
+- **LLM:** OpenAI-compatible JSON client (`backend/llm.py`) with strict schema validation, timeouts, untrusted-data delimiters, and deterministic mock mode
+- **Sources:** OpenAlex + arXiv open-access search (`backend/sources.py`) with paywall skipping and relevance scoring (never invents URLs)
+- **Frontend:** Streamlit (`frontend/app.py`) — graph, today's plan, study & quiz, task table, activity log, readiness report & metrics
+
+## Quick Start
+
+```bash
 python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m gateway.make_env
-.venv\Scripts\python -m gateway
+.venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env      # macOS/Linux: cp .env.example .env
 ```
 
-The gateway restarts itself when its code changes, which also resets the mock company data. Add `--no-reload` for demos. After editing `.env`, stop it with Ctrl+C and start it again.
+Leave `LLM_API_KEY` empty in `.env` for offline **mock mode**. Fill `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` for a live OpenAI-compatible provider.
 
-Open http://127.0.0.1:8000/docs to try the API. Run the tests with `.venv\Scripts\python -m pytest`.
+### Run (two terminals)
 
-| Caller | Bearer token |
-|---|---|
-| Finance app | `TRUSTTRACE_APP_KEY` from `.env` |
-| Dashboard | `TRUSTTRACE_DASHBOARD_KEY` from `.env` |
-| Agent | the `agent_token` returned by `POST /v1/sessions` |
-
-Demo users are `clerk1`, `manager1` and `viewer1`. The dashboard always acts as `manager1`.
-
-## Run the dashboard
-
-Create `.env` and start the gateway first. Then, in a second terminal:
-
-```powershell
-npm --prefix dashboard install
-npm --prefix dashboard run dev
+Terminal 1 — FastAPI backend + autonomous scheduler:
+```bash
+python -m uvicorn backend.api:app --reload
 ```
 
-Open http://127.0.0.1:5173 and pick a scene on the Live page. That's the easiest way to demo TrustTrace:
+Terminal 2 — Streamlit UI:
+```bash
+python -m streamlit run frontend/app.py
+```
 
-- Each demo starts its own gateway with a throwaway database, so the main gateway isn't touched and doesn't need to be running.
-- The agent's steps are replayed from `demo/recordings`, and each scene says whether they were scripted or recorded from Gemini. TrustTrace decides live.
-- Running a finished scene again starts a clean demo. On the Audit log page, **Secretly edit an entry** shows that tampering is detected.
+Optional standalone worker (if running separately from FastAPI):
+```bash
+python -m backend.run_worker
+```
 
-The dashboard's server adds the manager key to requests, so the key never reaches the browser. It accepts connections only from this computer. Don't expose it to a network, because anyone who can open it can approve actions.
+## Demo Walkthrough
 
-The Benchmark page reads `evals/results/latest.json` and stays empty until the benchmark has run.
+1. Upload a paper (or leave blank in mock mode) and set a **7-day deadline** → **Start Objective**.
+2. Watch the **prerequisite graph**, **open sources**, **schedule**, and **verified study packs** appear.
+3. Click **Fail AI** / **Fail check** / **Simulate paywalled source** to see retries with backoff, quiz regeneration, and missing-source approval requests.
+4. **Fail a quiz** to see weak-prerequisite diagnosis, added revision time, and replanning.
+5. **Kill the FastAPI server** midway, restart it, and watch interrupted `running` tasks resume automatically.
+6. **Advance the simulated clock** or **move the deadline earlier**, approve a skip, and download the **Readiness Report**.
 
-## Work in separate chats
+## Tests
 
-- [Safety engine brief](docs/chats/SAFETY_ENGINE.md)
-- [Agent and testing brief](docs/chats/AGENT_AND_TESTING.md)
-
-## What works now
-
-All six checks work: known tool, permission and goal, Money Trail, policy, risk, and the final decision. All four outcomes work too: approve, modify, escalate and reject. An optional Gemini check is off by default. Known gaps are listed in the [engine notes](docs/chats/status-engine.md).
-
-The audit log detects edited or removed entries, except entries cut from the very end. Mock company data resets when the server restarts, but the database doesn't. Run only one server process.
+```bash
+pytest -v
+```
