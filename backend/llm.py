@@ -381,6 +381,70 @@ def check_source_relevance(concept: str, title: str, snippet: str) -> dict[str, 
     return validate_relevance(ask_json(prompt))
 
 
+def rank_papers(topic: str, papers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Score every paper's relevance to a topic in one call. Returns one entry per paper, in order."""
+    _maybe_inject_ai_failure()
+    listing = "\n\n".join(
+        f"ID {i}\nTitle: {p['title']}\nAbstract: {p['abstract'][:450] or '(none)'}"
+        for i, p in enumerate(papers)
+    )
+    prompt = (
+        "Score from 0.0 to 1.0 how relevant each paper below is to someone following this topic. "
+        "Give one entry for every ID, with a reason under 20 words.\n"
+        'Return JSON: {"scores":[{"id":int,"score":number,"reason":str}]}\n\n'
+        + wrap_untrusted("topic", topic, max_chars=300)
+        + "\n\n"
+        + wrap_untrusted("papers", listing, max_chars=24000)
+    )
+    raw = ask_json(prompt).get("scores")
+    if not isinstance(raw, list):
+        raise LLMError("Schema error: 'scores' must be a list.")
+    by_id: dict[int, dict[str, Any]] = {}
+    for item in raw:
+        if not isinstance(item, dict) or not _is_real_int(item.get("id")):
+            raise LLMError("Schema error: each score needs an integer 'id'.")
+        by_id[item["id"]] = validate_relevance(item)
+    if set(by_id) != set(range(len(papers))):
+        raise LLMError("Schema error: scores must cover every paper exactly once.")
+    return [by_id[i] for i in range(len(papers))]
+
+
+def _require_text(data: dict[str, Any], field: str) -> str:
+    value = data.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise LLMError(f"Schema error: '{field}' must be a non-empty string.")
+    return " ".join(value.split())
+
+
+def summarize_paper(topic: str, title: str, abstract: str) -> str:
+    """Summarize one paper using only its title and abstract."""
+    _maybe_inject_ai_failure()
+    prompt = (
+        "Summarize the paper below in 2 to 3 plain sentences for someone following the topic: what was "
+        "done, what was found, and why it matters to the topic. Use only what the abstract states; "
+        "do not add numbers or claims that are not in it.\n"
+        'Return JSON: {"summary":str}\n\n'
+        + wrap_untrusted("topic", topic, max_chars=300)
+        + "\n\n"
+        + wrap_untrusted("paper", f"Title: {title}\nAbstract: {abstract}", max_chars=3500)
+    )
+    return _require_text(ask_json(prompt), "summary")
+
+
+def summarize_digest(topic: str, summaries: list[str]) -> str:
+    """Write a short overview of what this period's papers have in common."""
+    _maybe_inject_ai_failure()
+    prompt = (
+        "In 2 to 3 plain sentences, say what the papers summarized below show about the topic as a "
+        "group. Use only these summaries, and do not claim a trend they do not support.\n"
+        'Return JSON: {"overview":str}\n\n'
+        + wrap_untrusted("topic", topic, max_chars=300)
+        + "\n\n"
+        + wrap_untrusted("summaries", "\n".join(f"- {s}" for s in summaries))
+    )
+    return _require_text(ask_json(prompt), "overview")
+
+
 def fallback_concepts() -> list[dict[str, Any]]:
     """Deterministic fallback concept list when extraction fails repeatedly."""
     return [

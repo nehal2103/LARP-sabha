@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from backend import db, scheduler, service
+from backend import config, db, digest, scheduler, service
 
 bg_scheduler = scheduler.BackgroundScheduler(poll_interval=1.0)
 
@@ -65,6 +65,15 @@ class ApprovalDecision(BaseModel):
 
 class FailureInjection(BaseModel):
     kind: str = Field(pattern="^(ai|verify|source)$")
+
+
+class DigestCreate(BaseModel):
+    topic: str = Field(max_length=200)
+    weekday: int | None = Field(ge=0, le=6, default=0, description="0 is Monday; null is every day")
+    time: str = "09:00"
+    timezone: str = "UTC"
+    lookback_days: int = Field(ge=1, le=60, default=7)
+    max_papers: int = Field(ge=1, le=10, default=5)
 
 
 @app.get("/health")
@@ -137,6 +146,62 @@ def retry_task(task_id: int) -> dict[str, Any]:
         return service.retry_task(task_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/digests")
+def list_digests() -> dict[str, Any]:
+    return {
+        "ai_enabled": not config.is_mock_mode(),
+        "sample_data": not digest.live_search(),
+        "digests": digest.list_digests(),
+    }
+
+
+@app.post("/digests")
+def create_digest(body: DigestCreate) -> dict[str, Any]:
+    try:
+        return digest.create_digest(
+            topic=body.topic,
+            time_of_day=body.time,
+            timezone=body.timezone,
+            weekday=body.weekday,
+            lookback_days=body.lookback_days,
+            max_papers=body.max_papers,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/digests/{digest_id}/run")
+def run_digest_now(digest_id: int) -> dict[str, Any]:
+    try:
+        return digest.run_now(digest_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/digests/{digest_id}/pause")
+def pause_digest(digest_id: int) -> dict[str, Any]:
+    try:
+        return digest.pause_digest(digest_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/digests/{digest_id}/resume")
+def resume_digest(digest_id: int) -> dict[str, Any]:
+    try:
+        return digest.resume_digest(digest_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/digests/runs/{run_id}/report.md", response_class=PlainTextResponse)
+def get_digest_report(run_id: int) -> str:
+    try:
+        return digest.get_report(run_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.post("/scheduler/step")

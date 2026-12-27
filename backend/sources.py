@@ -7,6 +7,7 @@ a small static list of real canonical open educational references.
 from __future__ import annotations
 
 import os
+import re
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -67,7 +68,7 @@ MOCK_CATALOG: dict[str, list[dict[str, str]]] = {
 }
 
 
-def _reconstruct_abstract(inverted_index: dict[str, list[int]] | None) -> str:
+def _reconstruct_abstract(inverted_index: dict[str, list[int]] | None, max_chars: int = 500) -> str:
     if not isinstance(inverted_index, dict) or not inverted_index:
         return ""
     pairs: list[tuple[int, str]] = []
@@ -77,7 +78,7 @@ def _reconstruct_abstract(inverted_index: dict[str, list[int]] | None) -> str:
                 if isinstance(pos, int):
                     pairs.append((pos, word))
     pairs.sort(key=lambda p: p[0])
-    return " ".join(word for _, word in pairs)[:500]
+    return " ".join(word for _, word in pairs)[:max_chars]
 
 
 def _search_openalex(concept: str, limit: int = 3) -> tuple[list[dict[str, Any]], int]:
@@ -140,6 +141,96 @@ def _search_arxiv(concept: str, limit: int = 3) -> list[dict[str, Any]]:
                 }
             )
     return out
+
+
+_STOPWORDS = {"a", "an", "and", "the", "of", "for", "in", "on", "to", "with", "from", "by", "using", "via", "or"}
+
+
+def topic_terms(topic: str) -> list[str]:
+    """Return the meaningful words of a topic, lowercased and without repeats."""
+    words = re.findall(r"\w+", topic.lower())
+    return list(dict.fromkeys(w for w in words if w not in _STOPWORDS))
+
+
+def search_recent_openalex(topic: str, start_date: str, end_date: str, limit: int) -> list[dict[str, Any]]:
+    """Find open-access papers on a topic published between two YYYY-MM-DD dates (inclusive)."""
+    filters = [
+        f"title_and_abstract.search:{' '.join(topic_terms(topic))}",
+        f"from_publication_date:{start_date}",
+        f"to_publication_date:{end_date}",
+        "is_oa:true",
+    ]
+    params: dict[str, Any] = {
+        "filter": ",".join(filters),
+        "sort": "relevance_score:desc",
+        "per-page": limit,
+    }
+    email = os.getenv("OPENALEX_EMAIL", "").strip()
+    if email:
+        params["mailto"] = email
+    resp = requests.get("https://api.openalex.org/works", params=params, timeout=20)
+    resp.raise_for_status()
+    out: list[dict[str, Any]] = []
+    for work in resp.json().get("results", []):
+        title = " ".join((work.get("title") or "").split())
+        url = (work.get("open_access") or {}).get("oa_url") or ""
+        if title and url.startswith(("http://", "https://")):
+            out.append(
+                {
+                    "title": title,
+                    "url": url,
+                    "abstract": _reconstruct_abstract(work.get("abstract_inverted_index"), 2500),
+                    "published": work.get("publication_date") or "",
+                    "provider": "OpenAlex",
+                }
+            )
+    return out
+
+
+def search_recent_arxiv(topic: str, start_date: str, end_date: str, limit: int) -> list[dict[str, Any]]:
+    """Find arXiv papers on a topic submitted between two YYYY-MM-DD dates (inclusive)."""
+    words = " AND ".join(f"all:{term}" for term in topic_terms(topic))
+    window = f"submittedDate:[{start_date.replace('-', '')}0000 TO {end_date.replace('-', '')}2359]"
+    resp = requests.get(
+        "https://export.arxiv.org/api/query",
+        params={"search_query": f"{words} AND {window}", "sortBy": "relevance", "max_results": limit},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    out: list[dict[str, Any]] = []
+    for entry in ET.fromstring(resp.content).findall("atom:entry", ns):
+        fields = {
+            name: " ".join((entry.findtext(f"atom:{name}", default="", namespaces=ns) or "").split())
+            for name in ("title", "id", "summary", "published")
+        }
+        if "/api/errors" in fields["id"]:
+            raise RuntimeError(f"arXiv rejected the search: {fields['summary']}")
+        if fields["title"] and fields["id"].startswith(("http://", "https://")):
+            out.append(
+                {
+                    "title": fields["title"],
+                    "url": fields["id"].replace("http://", "https://", 1),
+                    "abstract": fields["summary"][:2500],
+                    "published": fields["published"][:10],
+                    "provider": "arXiv",
+                }
+            )
+    return out
+
+
+def sample_recent_papers(topic: str, provider: str, end_date: str) -> list[dict[str, Any]]:
+    """Clearly labelled sample papers for SEARCH_PROVIDER=mock (offline demos and tests)."""
+    return [
+        {
+            "title": f"[Sample] {topic}: example study {n} from {provider}",
+            "url": f"https://example.org/{provider.lower()}/{end_date}/{n}",
+            "abstract": f"This is sample text about {topic}, not a real paper.",
+            "published": end_date,
+            "provider": provider,
+        }
+        for n in (1, 2)
+    ]
 
 
 def gather_open_sources(concept: str, min_relevance: float = 0.45) -> dict[str, Any]:

@@ -9,6 +9,8 @@ from typing import Any
 import requests
 import streamlit as st
 
+import digest_page
+
 API_URL = os.getenv("TUTOR_API_URL", "http://127.0.0.1:8000").rstrip("/")
 
 
@@ -48,6 +50,16 @@ def extract_pdf_text(uploaded_file: Any) -> str:
 st.set_page_config(page_title="Paper Prerequisite Tutor Agent", layout="wide")
 st.title("Paper Prerequisite Tutor Agent")
 st.caption("PS09 — Autonomous Background Task Execution Agent")
+
+page = st.radio(
+    "What should the agent do?",
+    ["Study tutor", "Scheduled research summary"],
+    horizontal=True,
+    key="page",
+)
+if page == "Scheduled research summary":
+    digest_page.render(api_get, api_post)
+    st.stop()
 
 state = api_get("/state")
 if state is None:
