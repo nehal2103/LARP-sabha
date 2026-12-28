@@ -1,0 +1,88 @@
+/* Colors use light-dark(), which follows the theme Streamlit has active. */
+.stApp {
+  --card: light-dark(#ffffff, #1c1c1f);
+  --hairline: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 11%));
+  --lift: 0 1px 2px light-dark(rgb(0 0 0 / 5%), transparent), 0 6px 20px light-dark(rgb(0 0 0 / 4%), transparent);
+  --settle: cubic-bezier(0.22, 1, 0.36, 1); /* no overshoot */
+}
+
+/* Type: large text is set tighter, small text slightly looser */
+.stApp h1 { letter-spacing: -0.028em; line-height: 1.08; }
+.stApp h2, .stApp h3 { letter-spacing: -0.015em; line-height: 1.2; }
+.stApp [data-testid="stCaptionContainer"] { letter-spacing: 0.005em; }
+.stApp [data-testid="stMetricValue"] { letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+
+/* The header floats over the page as a translucent layer */
+.stApp [data-testid="stHeader"] {
+  background: light-dark(rgb(245 245 247 / 72%), rgb(17 17 19 / 72%));
+  backdrop-filter: blur(20px) saturate(180%);
+}
+.stApp [data-testid="stMainBlockContainer"] { max-width: 68rem; padding-top: 4.5rem; }
+
+/* Cards */
+.stApp [data-testid="stMetric"],
+.stApp [class*="st-key-card"] {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  box-shadow: var(--lift);
+}
+.stApp [data-testid="stMetric"] { padding: 1rem 1.15rem; }
+.stApp [class*="st-key-card"] { padding: 1.25rem 1.35rem; }
+
+/* Controls respond the moment they are pressed */
+.stApp button { transition: transform 260ms var(--settle), background-color 160ms, border-color 160ms, opacity 160ms; }
+.stApp button:active:not(:disabled) { transform: scale(0.97); transition-duration: 70ms; }
+.stApp [data-testid="stTab"]:active { transform: none; }
+.stApp button:focus-visible { outline: 3px solid light-dark(#0071e3, #5eb0ff); outline-offset: 2px; }
+.stApp [data-testid="stTab"][aria-selected="true"] p { font-weight: 600; color: light-dark(#0066cc, #5eb0ff); }
+.stApp button[data-variant="segmented_control"][data-selected="true"] { color: light-dark(#0066cc, #5eb0ff); }
+
+/* Answers are full-width rows, easier to hit and to compare */
+.stApp [data-testid="stForm"] :is([data-testid="stElementContainer"]:has([role="radiogroup"]), [data-testid="stRadio"]) { width: 100%; }
+.stApp [data-testid="stForm"] [role="radiogroup"] { width: 100%; gap: 0.5rem; }
+.stApp [data-testid="stForm"] [role="radiogroup"] > * { width: 100%; }
+.stApp [data-testid="stForm"] [role="radiogroup"] label {
+  width: 100%;
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  transition: background-color 160ms, border-color 160ms, transform 260ms var(--settle);
+}
+.stApp [data-testid="stForm"] [role="radiogroup"] label:active { transform: scale(0.99); transition-duration: 70ms; }
+.stApp [data-testid="stForm"] [role="radiogroup"] label:has(input:checked) {
+  border-color: #0071e3;
+  background: light-dark(rgb(0 113 227 / 8%), rgb(0 113 227 / 22%));
+}
+@media (hover: hover) {
+  .stApp [data-testid="stForm"] [role="radiogroup"] label:hover { border-color: light-dark(#a9a9b2, #6a6a72); }
+}
+
+/* Prerequisite map: colors live here so the map follows the theme */
+.stApp [data-testid="stGraphVizChart"] svg { max-width: 100%; height: auto; }
+.stApp [data-testid="stGraphVizChart"] svg > g > polygon { fill: transparent; stroke: none; }
+.stApp [data-testid="stGraphVizChart"] .node path { fill: light-dark(#eef0f4, #2a2a2f); stroke: light-dark(#c9ccd4, #4b4b53); }
+.stApp [data-testid="stGraphVizChart"] .node text { fill: light-dark(#1d1d1f, #f5f5f7); }
+.stApp [data-testid="stGraphVizChart"] .edge path { stroke: light-dark(#9a9aa3, #75757e); }
+.stApp [data-testid="stGraphVizChart"] .edge polygon { fill: light-dark(#9a9aa3, #75757e); stroke: none; }
+.stApp [data-testid="stGraphVizChart"] .ready path { fill: light-dark(#e3f0fd, #14314f); stroke: light-dark(#7db7ee, #2f6ca6); }
+.stApp [data-testid="stGraphVizChart"] .mastered path { fill: light-dark(#dcf5e3, #15402a); stroke: light-dark(#6fc48a, #37845a); }
+.stApp [data-testid="stGraphVizChart"] .check path { fill: light-dark(#ffedcf, #4a3310); stroke: light-dark(#e0a33e, #a8762a); }
+.stApp [data-testid="stGraphVizChart"] .skipped { opacity: 0.5; }
+
+/* Switching tabs brings the new panel up a little from where it will rest */
+.stApp [role="tabpanel"] { animation: arrive 320ms var(--settle); }
+@keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .stApp button, .stApp label { transition: background-color 160ms, border-color 160ms !important; transform: none !important; }
+  .stApp [role="tabpanel"] { animation: arrive-still 200ms ease; }
+  @keyframes arrive-still { from { opacity: 0; } }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .stApp [data-testid="stHeader"] { background: light-dark(#f5f5f7, #111113); backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .stApp { --hairline: light-dark(#5c5c63, #b5b5bd); }
+}

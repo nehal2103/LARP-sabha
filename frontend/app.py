@@ -11,6 +11,7 @@ import requests
 import streamlit as st
 
 import digest_page
+import look
 
 API_URL = os.getenv("TUTOR_API_URL", "http://127.0.0.1:8000").rstrip("/")
 
@@ -102,15 +103,139 @@ def _calendar_request(ap: dict[str, Any]) -> None:
             st.rerun()
 
 
-st.set_page_config(page_title="Paper Prep Tutor", layout="wide")
-st.title("Paper Prep Tutor")
-st.caption("Turn any research paper into a structured, source-checked study plan tailored to your deadline.")
+def _flash(kind: str, message: str, review: list[dict[str, Any]] | None = None) -> None:
+    """Keep a result on screen across the rerun that refreshes the numbers around it."""
+    st.session_state["quiz_result"] = {"kind": kind, "message": message, "review": review or []}
 
-page = st.radio(
+
+def _show_flash() -> None:
+    result = st.session_state.pop("quiz_result", None)
+    if not result:
+        return
+    (st.success if result["kind"] == "good" else st.error)(result["message"])
+    if result["review"]:
+        with st.expander("See the answers", expanded=result["kind"] != "good"):
+            for q in result["review"]:
+                st.markdown(f"{':material/check_circle:' if q['correct'] else ':material/cancel:'} **{q['q']}**")
+                st.write(f"Answer: {q['answer']}")
+                if q["evidence"]:
+                    st.caption(f"From the material: {q['evidence']}")
+
+
+def _questions(quiz: list[dict[str, Any]], key: str, button: str) -> list[int] | None:
+    """Show a quiz and return the answers once every question is answered and submitted."""
+    with st.form(f"form_{key}", border=False):
+        picks = [
+            st.radio(
+                q["q"],
+                options=range(len(q["options"])),
+                index=None,
+                format_func=lambda i, opts=q["options"]: opts[i],
+                key=f"{key}_{idx}",
+            )
+            for idx, q in enumerate(quiz)
+        ]
+        if not st.form_submit_button(button, type="primary"):
+            return None
+    if any(p is None for p in picks):
+        st.error("Please answer every question before submitting.")
+        return None
+    return [int(p) for p in picks]
+
+
+def _submit(oid: int, concept: str, answers: list[int], memory_check: bool) -> None:
+    res = api_post(
+        f"/objectives/{oid}/quiz", {"concept": concept, "answers": answers, "memory_check": memory_check}
+    )
+    if not res:
+        return
+    score = f"{res['correct']} of {res['total']} correct"
+    if res["passed"]:
+        message = f"{'Still remembered' if memory_check else 'Passed'}: {concept}, {score}."
+        if res["next_check_day"] is not None:
+            message += f" Next memory check: day {res['next_check_day']}."
+    else:
+        message = f"{concept}: {score}. {res['diagnosis']}"
+        if res.get("skip_proposal"):
+            message += f" Time is now short, so see the suggestion to skip '{res['skip_proposal']}'."
+    _flash("good" if res["passed"] else "bad", message, res["review"])
+    st.rerun()
+
+
+def _memory_check(oid: int, due: list[dict[str, Any]]) -> None:
+    """Ask the oldest due check first, one at a time."""
+    c = min(due, key=lambda item: item["check_day"])
+    with st.container(key="card_check"):
+        st.subheader(f":material/history: Memory check: {c['name']}")
+        waiting = f" {len(due) - 1} more after this." if len(due) > 1 else ""
+        st.caption(f"You passed this on day {c['passed_day']}. Do you still know it?{waiting}")
+        if not c["check_quiz"]:
+            st.info("New questions are being written. They will appear here shortly.")
+            return
+        if not c["check_quiz"]["verified"]:
+            st.warning("These questions could not be checked against the paper.")
+        key = f"check_{oid}_{c['id']}_{c['passes']}_{c['passed_day']}"
+        answers = _questions(c["check_quiz"]["questions"], key, "Check my memory")
+        if answers is not None:
+            _submit(oid, c["name"], answers, memory_check=True)
+
+
+@st.fragment(run_every=2)
+def _live_progress(oid: int, seen: int, first_build: bool) -> None:
+    """Follow the agent's work, refreshing the page only when a step finishes."""
+    current = api_get("/state", {"objective_id": oid})
+    if current is None:
+        return
+    steps = [t for t in current["tasks"] if t["status"] != "skipped"]
+    done = sum(t["status"] in ("done", "failed") for t in steps)
+    if done != seen:
+        st.rerun()
+    label = "Building your study materials" if first_build else "Preparing in the background"
+    st.progress(done / max(1, len(steps)), text=f"{label}: {done} of {len(steps)} steps")
+
+
+def _prerequisite_map(concepts: list[dict[str, Any]]) -> None:
+    lines = [
+        "digraph G { rankdir=LR; ranksep=0.45; nodesep=0.25; bgcolor=transparent;",
+        'node [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=15, margin="0.2,0.12"];',
+    ]
+    for c in concepts:
+        kind = (
+            "skipped" if c["skipped"]
+            else "check" if c["check_due"]
+            else "mastered" if c["mastered"]
+            else "ready" if c["lesson"]
+            else "waiting"
+        )
+        when = {
+            "skipped": "Skipped",
+            "check": "Memory check due",
+            "mastered": "Mastered",
+        }.get(kind) or ("Studied" if c["studied"] else f"Due day {c['due_day']}")
+        label = json.dumps(f"{c['name']}\n{when}, {c['hours']:g}h", ensure_ascii=False)
+        lines.append(f'{json.dumps(c["name"], ensure_ascii=False)} [label={label}, class="{kind}"];')
+        for p in c["prereqs"]:
+            lines.append(f"{json.dumps(p, ensure_ascii=False)} -> {json.dumps(c['name'], ensure_ascii=False)};")
+    lines.append("}")
+    st.graphviz_chart("\n".join(lines))
+
+
+st.set_page_config(page_title="Paper Prep Tutor", page_icon=":material/school:", layout="wide")
+look.apply()
+title_col, look_col = st.columns([3, 1], vertical_alignment="center")
+title_col.title("Paper Prep Tutor", anchor=False)
+with look_col:
+    look.appearance_switch()
+st.caption("Turn any research paper into a source-checked study plan that fits your deadline.")
+
+page = st.segmented_control(
     "What should the agent do?",
     ["Study tutor", "Scheduled research summary"],
-    horizontal=True,
+    default="Study tutor",
+    required=True,
     key="page",
+    bind="query-params",
+    label_visibility="collapsed",
 )
 if page == "Scheduled research summary":
     digest_page.render(api_get, api_post)
@@ -130,35 +255,36 @@ obj = state.get("objective")
 oid = obj["id"] if obj else None
 
 with st.sidebar:
-    st.header("New Study Plan")
-    title = st.text_input("Paper title", placeholder="e.g. Attention Is All You Need")
-    pdf = st.file_uploader("Upload paper (PDF)", type="pdf")
-    paper_text = st.text_area("Or paste paper text / abstract", height=140)
-    days = st.number_input("Days until deadline", min_value=1, max_value=90, value=7)
-    hpd = st.number_input("Study hours per day", min_value=0.5, max_value=16.0, value=2.0, step=0.5)
-    if st.button("Build Study Plan", type="primary", use_container_width=True):
-        content = extract_pdf_text(pdf) if pdf else paper_text
-        if pdf and not content.strip():
-            st.warning("PDF had no selectable text; falling back to pasted text if provided.")
-            content = paper_text
-        res = api_post(
-            "/objectives",
-            {
-                "title": title or "Untitled paper",
-                "paper_text": content,
-                "deadline_day": int(days),
-                "hours_per_day": float(hpd),
-            },
-        )
-        if res:
-            st.success("Study plan started.")
-            st.rerun()
+    with st.expander("New study plan", expanded=not oid, icon=":material/add:"):
+        title = st.text_input("Paper title", placeholder="e.g. Attention Is All You Need")
+        pdf = st.file_uploader("Upload paper (PDF)", type="pdf")
+        paper_text = st.text_area("Or paste paper text / abstract", height=140)
+        days = st.number_input("Days until deadline", min_value=1, max_value=90, value=7)
+        hpd = st.number_input("Study hours per day", min_value=0.5, max_value=16.0, value=2.0, step=0.5)
+        if st.button("Build Study Plan", type="primary", use_container_width=True):
+            content = extract_pdf_text(pdf) if pdf else paper_text
+            if pdf and not content.strip():
+                st.warning("PDF had no selectable text; falling back to pasted text if provided.")
+                content = paper_text
+            res = api_post(
+                "/objectives",
+                {
+                    "title": title or "Untitled paper",
+                    "paper_text": content,
+                    "deadline_day": int(days),
+                    "hours_per_day": float(hpd),
+                },
+            )
+            if res:
+                st.success("Study plan started.")
+                st.rerun()
 
     if oid:
-        st.divider()
-        st.header("Schedule Settings")
+        st.header("Your schedule")
         if st.button(
-            "Mark today complete (+1 day)",
+            "Mark today complete",
+            icon=":material/check:",
+            help="Counts today's topics as studied and moves to the next day.",
             use_container_width=True,
             disabled=not state["concepts"] or obj["current_day"] >= obj["deadline_day"],
         ):
@@ -175,12 +301,17 @@ with st.sidebar:
             if api_post(f"/objectives/{oid}/deadline", {"deadline_day": int(new_dl)}):
                 st.rerun()
 
-    st.divider()
-    if st.button("Refresh", use_container_width=True):
+    if st.button("Refresh", icon=":material/refresh:", use_container_width=True):
         st.rerun()
 
 if not obj:
-    st.write("Upload a research paper or paste its text in the sidebar, then click **Build Study Plan**.")
+    with st.container(key="card_welcome"):
+        st.subheader("Start with a paper")
+        st.write("Upload a research paper or paste its text in the sidebar, then click **Build Study Plan**.")
+        st.write(
+            "The agent works out what you need to learn first, writes lessons and quizzes, "
+            "and checks later that you still remember them."
+        )
     st.stop()
 
 concepts = state["concepts"]
@@ -196,14 +327,17 @@ mastered_count = sum(1 for c in concepts if not c["skipped"] and c["mastered"])
 active_count = sum(1 for c in concepts if not c["skipped"])
 ready_lessons = sum(1 for c in concepts if not c["skipped"] and c["lesson"] and c["quiz"])
 
+checks_due = [c for c in concepts if c["check_due"]]
+
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Study day", f"Day {obj['current_day']} / {obj['deadline_day']}")
-c2.metric("Lessons ready", f"{ready_lessons} / {active_count}")
-c3.metric("Concepts mastered", f"{mastered_count} / {active_count}")
-c4.metric("Action needed", len(pending_approvals) + len(failed_tasks))
+c1.metric("Study day", f"{obj['current_day']} of {obj['deadline_day']}")
+c2.metric("Lessons ready", f"{ready_lessons} of {active_count}")
+c3.metric("Concepts mastered", f"{mastered_count} of {active_count}")
+c4.metric("Needs you", len(pending_approvals) + len(failed_tasks) + len(checks_due))
 
 if preparing:
-    st.info("Building your study materials… click **Refresh** in a moment for the latest updates.")
+    finished = sum(t["status"] in ("done", "failed") for t in tasks)
+    _live_progress(oid, finished, first_build=not concepts or ready_lessons < active_count)
 
 if obj["shortfall_hours"] > 0:
     has_skip_approval = any(a["kind"] == "skip_concept" for a in pending_approvals)
@@ -219,13 +353,17 @@ if obj["shortfall_hours"] > 0:
             "recommended to skip. Extend the deadline or increase daily study hours."
         )
 
-tab_plan, tab_learn, tab_report = st.tabs(["Study Plan", "Learn & Quiz", "Readiness Report"])
+tab_plan, tab_learn, tab_report = st.tabs(["Study plan", "Learn and quiz", "Readiness report"])
 
 with tab_plan:
+    if checks_due:
+        names = ", ".join(c["name"] for c in checks_due)
+        st.info(f"**Memory check due:** {names}. Open **Learn and quiz** to answer.", icon=":material/history:")
+
     if pending_approvals:
-        st.subheader("Decisions Needed")
+        st.subheader("Decisions needed")
         for ap in pending_approvals:
-            with st.container(border=True):
+            with st.container(key=f"card_approval_{ap['id']}"):
                 st.write(ap["summary"])
                 if ap["kind"] == "change_calendar":
                     _calendar_request(ap)
@@ -244,7 +382,7 @@ with tab_plan:
 
     if state.get("calendar"):
         cal = state["calendar"]
-        with st.container(border=True):
+        with st.container(key="card_calendar"):
             st.write(f"**Calendar file saved** with {cal['sessions']} study sessions.")
             st.caption(f"{cal['path']}  \nOpen it, or import it into Google Calendar, Outlook or Apple Calendar.")
             ics = requests.get(f"{API_URL}/objectives/{oid}/calendar.ics", timeout=10)
@@ -253,35 +391,19 @@ with tab_plan:
                     "Download calendar file", data=ics.content, file_name=cal["name"], mime="text/calendar"
                 )
 
-    st.subheader("Prerequisite Map")
     if concepts:
-        dot_lines = ["digraph G { rankdir=LR; node [shape=box, style=filled, fontname=Helvetica];"]
-        for c in concepts:
-            color = (
-                "#d1d5db" if c["skipped"]
-                else "#86efac" if c["mastered"]
-                else "#fde68a" if c["lesson"]
-                else "#e0f2fe"
-            )
-            when = "Studied" if c["studied"] else f"Due day {c['due_day']}"
-            label = f"{c['name']}\\n({when} | {c['hours']}h | {c['mastery']:.0%})"
-            dot_lines.append(f'{json.dumps(c["name"])} [label={json.dumps(label)}, fillcolor="{color}"];')
-            for p in c["prereqs"]:
-                dot_lines.append(f'{json.dumps(p)} -> {json.dumps(c["name"])};')
-        dot_lines.append("}")
-        st.graphviz_chart("\n".join(dot_lines))
-
-        st.subheader("Today's Focus")
         by_name = {c["name"]: c for c in concepts}
-        if state["today"]:
+        with st.container(key="card_today"):
+            st.subheader("Today's focus")
             for item in state["today"]:
                 c = by_name[item["name"]]
-                st.write(
-                    f"- **{c['name']}** — {item['hours']:g}h "
-                    f"(importance {c['importance']}/5, mastery {c['mastery']:.0%})"
-                )
-        else:
-            st.write("You are caught up for today.")
+                st.write(f"**{c['name']}**, {item['hours']:g}h (importance {c['importance']} of 5)")
+            if not state["today"]:
+                st.write("You are caught up for today.")
+
+        st.subheader("Prerequisite map")
+        with st.container(key="card_map"):
+            _prerequisite_map(concepts)
 
         st.subheader("Schedule")
         st.dataframe(
@@ -291,14 +413,16 @@ with tab_plan:
                     "Prerequisites": ", ".join(c["prereqs"]) or "—",
                     "Importance": c["importance"],
                     "Hours": c["hours"],
-                    "Due day": c["due_day"],
+                    "Due day": "—" if c["mastered"] or c["due_day"] is None else str(c["due_day"]),
                     "Studied": f"{min(c['studied_hours'], c['hours']):g} / {c['hours']:g} h",
-                    "Mastery": f"{c['mastery']:.0%}",
+                    "Mastery": c["mastery"],
+                    "Memory check": f"Day {c['check_day']}" if c["check_day"] is not None else "—",
                     "Verified quiz": "Yes" if c["quiz_verified"] else "Pending / Review",
                     "Skipped": c["skipped"],
                 }
                 for c in concepts
             ],
+            column_config={"Mastery": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1)},
             use_container_width=True,
             hide_index=True,
         )
@@ -306,9 +430,12 @@ with tab_plan:
         st.info("Analyzing the paper and mapping prerequisites…")
 
 with tab_learn:
+    _show_flash()
+    if checks_due:
+        _memory_check(oid, checks_due)
     ready_concepts = [c for c in concepts if c["lesson"] and c["quiz"] and not c["skipped"]]
     if not ready_concepts:
-        st.info("Your first lessons are still being generated. Click **Refresh** shortly.")
+        st.info("Your first lessons are still being written. They will appear here by themselves.")
     else:
         selected = st.selectbox(
             "Choose a concept",
@@ -316,10 +443,10 @@ with tab_learn:
             format_func=lambda c: f"{c['name']} ({c['mastery']:.0%} mastery)",
         )
         col_lesson, col_src = st.columns([2, 1])
-        with col_lesson:
+        with col_lesson, st.container(key="card_lesson"):
             st.markdown(selected["lesson"])
         with col_src:
-            st.subheader("Open References")
+            st.subheader("Open references")
             c_sources = [s for s in sources_all if s["concept"] == selected["name"]]
             if c_sources:
                 for s in c_sources:
@@ -330,8 +457,7 @@ with tab_learn:
             else:
                 st.caption("No open external links found. Questions are checked against your paper text.")
 
-        st.divider()
-        st.subheader("Concept Quiz")
+        st.subheader("Concept quiz")
         if selected["quiz_verified"]:
             st.success("Answers verified independently against the paper and open references.")
         else:
@@ -339,33 +465,10 @@ with tab_learn:
         for fl in selected["quiz_flags"]:
             st.warning(fl)
 
-        quiz = selected["quiz"]
-        picks: list[int | None] = []
-        for idx, q in enumerate(quiz):
-            choice = st.radio(
-                q["q"],
-                options=list(range(len(q["options"]))),
-                index=None,
-                format_func=lambda i, opts=q["options"]: opts[i],
-                key=f"quiz_{oid}_{selected['name']}_{idx}",
-            )
-            picks.append(choice)
-
-        if st.button("Submit Answers", type="primary"):
-            if any(p is None for p in picks):
-                st.error("Please answer every question before submitting.")
-            else:
-                res = api_post(
-                    f"/objectives/{oid}/quiz",
-                    {"concept": selected["name"], "answers": [int(p) for p in picks if p is not None]},
-                )
-                if res:
-                    if res["passed"]:
-                        st.success(f"Passed! Score: {res['score']:.0%} ({res['correct']}/{res['total']}).")
-                    else:
-                        st.error(f"Score: {res['score']:.0%} ({res['correct']}/{res['total']}). {res['diagnosis']}")
-                    if res.get("skip_proposal"):
-                        st.warning(f"Schedule is short; review the optional suggestion to skip '{res['skip_proposal']}'.")
+        with st.container(key="card_quiz"):
+            answers = _questions(selected["quiz"], f"quiz_{oid}_{selected['name']}", "Submit answers")
+        if answers is not None:
+            _submit(oid, selected["name"], answers, memory_check=False)
 
 with tab_report:
     report = api_get("/report", {"objective_id": oid})
@@ -379,37 +482,62 @@ with tab_report:
         if report.get("summary_note"):
             st.info(report["summary_note"])
 
-        r1, r2, r3 = st.columns(3)
+        check_notes = ["passed"] if m["memory_checks_taken"] else []
+        if m["memory_checks_due"]:
+            check_notes.append(f"{m['memory_checks_due']} due now")
+        r1, r2, r3, r4 = st.columns(4)
         r1.metric(
             "Concepts mastered",
             f"{report['mastered_count']} / {report['active_count']}",
             _fmt_pct(report.get("student_mastery_rate")),
+            delta_color="off",
+            delta_arrow="off",
         )
         r2.metric(
-            "Study deadline adherence",
+            "Studied on time",
             _fmt_pct(m.get("study_deadline_adherence_rate")),
             f"{m.get('study_on_time', 0)}/{m.get('study_deadline_measured', 0)} on time"
             if m.get("study_deadline_measured", 0)
-            else "No due concepts yet",
+            else "Nothing due yet",
+            delta_color="off",
+            delta_arrow="off",
         )
-        r3.metric("Overdue topics", len(report.get("overdue_concepts", [])))
+        r3.metric(
+            "Memory checks",
+            f"{m['memory_checks_passed']} of {m['memory_checks_taken']}" if m["memory_checks_taken"] else "None yet",
+            ", ".join(check_notes) or None,
+            delta_color="off",
+            delta_arrow="off",
+            help="New questions asked days after you passed a topic.",
+        )
+        r4.metric("Overdue topics", len(report.get("overdue_concepts", [])))
 
         col_g, col_s = st.columns(2)
         with col_g:
-            st.subheader("Remaining Gaps")
+            st.subheader("Remaining gaps")
             if report["gaps"]:
-                st.dataframe(report["gaps"], use_container_width=True, hide_index=True)
+                st.dataframe(
+                    report["gaps"],
+                    column_config={
+                        "name": "Concept",
+                        "mastery": st.column_config.NumberColumn("Mastery", format="percent"),
+                        "due_day": "Due day",
+                        "hours": "Hours",
+                    },
+                    use_container_width=True,
+                    hide_index=True,
+                )
             else:
                 st.success("All active concepts mastered!")
         with col_s:
-            st.subheader("Skipped & Unverified")
+            st.subheader("Skipped and unverified")
             st.write("**Skipped topics:** " + (", ".join(report["skipped_concepts"]) or "None"))
             if report["unverified_quizzes"]:
                 st.warning("Review quizzes against paper: " + ", ".join(report["unverified_quizzes"]))
             else:
                 st.write("**Quiz grounding:** All ready quizzes checked against paper & sources.")
 
-        st.subheader("Agent Reliability")
+        st.subheader("Agent reliability")
         a1, a2, a3 = st.columns(3)
         a1.metric("Finished without help", f"{m['tasks_auto_done']} of {m['tasks_total']} tasks")
         a2.metric(
@@ -440,14 +568,14 @@ with tab_report:
 
     if failed_tasks:
         st.divider()
-        st.subheader("Items Needing Retry")
+        st.subheader("Needs a retry")
         for t in failed_tasks:
             st.error(f"Could not finish '{t['concept'] or t['kind']}': {t['error']}")
             if st.button(f"Retry {t['concept'] or t['kind']}", key=f"retry_btn_{t['id']}"):
                 if api_post(f"/tasks/{t['id']}/retry"):
                     st.rerun()
 
-    with st.expander("Activity Log", expanded=False):
+    with st.expander("Activity log", expanded=False):
         for row in logs[:25]:
             prefix = f"[{row['at']}]"
             if row["level"] == "error":

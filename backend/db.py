@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS concepts (
     quiz_verified INTEGER NOT NULL DEFAULT 0,
     quiz_flags TEXT NOT NULL DEFAULT '[]',
     prepared_day INTEGER,
+    passes INTEGER NOT NULL DEFAULT 0,
+    passed_day INTEGER,
+    check_quiz TEXT,
     UNIQUE(objective_id, name)
 );
 
@@ -99,7 +102,8 @@ CREATE TABLE IF NOT EXISTS mastery_events (
     score REAL NOT NULL,
     passed INTEGER NOT NULL,
     diagnosis TEXT,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    memory_check INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS approvals (
@@ -222,6 +226,10 @@ def init_db() -> None:
             ("logs", "run_id", "INTEGER"),
             ("concepts", "was_missed", "INTEGER NOT NULL DEFAULT 0"),
             ("concepts", "studied_hours", "REAL NOT NULL DEFAULT 0.0"),
+            ("concepts", "passes", "INTEGER NOT NULL DEFAULT 0"),
+            ("concepts", "passed_day", "INTEGER"),
+            ("concepts", "check_quiz", "TEXT"),
+            ("mastery_events", "memory_check", "INTEGER NOT NULL DEFAULT 0"),
         ):
             columns = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
             if column not in columns:

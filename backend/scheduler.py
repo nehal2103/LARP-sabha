@@ -143,8 +143,33 @@ def replan_objective(objective_id: int) -> dict[str, Any]:
             level="warning",
             category="replan",
         )
+    _sync_memory_checks(objective_id)
     offer_calendar(objective_id)
     return sched
+
+
+def _sync_memory_checks(objective_id: int) -> None:
+    """Queue background work for upcoming memory checks and drop checks no longer needed."""
+    now = time.time()
+    with db.transaction() as con:
+        obj = con.execute("SELECT deadline_day FROM objectives WHERE id=?", (objective_id,)).fetchone()
+        for c in con.execute("SELECT * FROM concepts WHERE objective_id=?", (objective_id,)).fetchall():
+            day = planner.memory_check_day(dict(c), int(obj["deadline_day"]))
+            args = (objective_id, c["name"])
+            where = "WHERE objective_id=? AND concept=? AND kind='prepare_check'"
+            if day is None:
+                con.execute(
+                    f"UPDATE tasks SET status='skipped', updated_at=? {where} AND status='pending'", (now, *args)
+                )
+                continue
+            con.execute(f"UPDATE tasks SET due_day=? {where} AND status IN ('pending', 'running')", (day, *args))
+            queued = con.execute(f"SELECT 1 FROM tasks {where} AND status IN ('pending', 'running')", args).fetchone()
+            if not c["check_quiz"] and not queued:
+                con.execute(
+                    "INSERT INTO tasks(objective_id, kind, concept, status, due_day, max_retries, created_at, "
+                    "updated_at) VALUES(?, 'prepare_check', ?, 'pending', ?, ?, ?, ?)",
+                    (*args, day, config.MAX_TASK_RETRIES, now, now),
+                )
 
 
 def offer_calendar(objective_id: int) -> None:
@@ -361,31 +386,21 @@ def _handle_prepare_lesson(task: dict[str, Any], obj: dict[str, Any]) -> dict[st
     return {"quiz_count": len(pack["quiz"])}
 
 
-def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, Any]:
-    concept = task["concept"]
-    row = db.query_one(
-        "SELECT quiz, skipped FROM concepts WHERE objective_id=? AND name=?",
-        (obj["id"], concept),
-    )
-    if not row or row["skipped"] or not row["quiz"]:
-        return {"skipped": True}
+def _source_blob(obj: dict[str, Any], concept: str) -> str:
+    """Paper text and verified open sources only.
 
-    quiz = json.loads(row["quiz"])
-    # Verify STRICTLY against authoritative paper text and verified open sources —
-    # never against the generated lesson, to avoid circular self-approval.
+    Never the generated lesson, so the agent cannot approve its own claims.
+    """
     paper_excerpt = (obj["paper_text"] or "").strip()[:10000]
     sources_excerpt = _sources_text(obj["id"], concept).strip()
-    source_blob = "\n\n".join(part for part in (paper_excerpt, sources_excerpt) if part)
+    return "\n\n".join(part for part in (paper_excerpt, sources_excerpt) if part)
 
-    if not source_blob:
-        flag = "No paper text or external sources available to independently verify quiz answers."
-        db.execute(
-            "UPDATE concepts SET quiz_verified=0, quiz_flags=? WHERE objective_id=? AND name=?",
-            (json.dumps([flag]), obj["id"], concept),
-        )
-        db.log(f"Quiz for '{concept}' left unverified: {flag}", objective_id=obj["id"], level="warning", category="verify")
-        return {"kept": len(quiz), "regenerated": 0, "verified": False, "flags": [flag]}
 
+def _verify_questions(
+    task: dict[str, Any], obj: dict[str, Any], quiz: list[dict[str, Any]], source_blob: str
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """Keep supported questions, rewriting unsupported ones. Returns (kept, flags, rewrites)."""
+    concept = task["concept"]
     verified_quiz: list[dict[str, Any]] = []
     flags: list[str] = []
     regenerations = 0
@@ -426,6 +441,31 @@ def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, 
                 level="warning",
                 category="verify",
             )
+    return verified_quiz, flags, regenerations
+
+
+def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, Any]:
+    concept = task["concept"]
+    row = db.query_one(
+        "SELECT quiz, skipped FROM concepts WHERE objective_id=? AND name=?",
+        (obj["id"], concept),
+    )
+    if not row or row["skipped"] or not row["quiz"]:
+        return {"skipped": True}
+
+    quiz = json.loads(row["quiz"])
+    source_blob = _source_blob(obj, concept)
+
+    if not source_blob:
+        flag = "No paper text or external sources available to independently verify quiz answers."
+        db.execute(
+            "UPDATE concepts SET quiz_verified=0, quiz_flags=? WHERE objective_id=? AND name=?",
+            (json.dumps([flag]), obj["id"], concept),
+        )
+        db.log(f"Quiz for '{concept}' left unverified: {flag}", objective_id=obj["id"], level="warning", category="verify")
+        return {"kept": len(quiz), "regenerated": 0, "verified": False, "flags": [flag]}
+
+    verified_quiz, flags, regenerations = _verify_questions(task, obj, quiz, source_blob)
 
     all_verified = bool(verified_quiz)
     if not verified_quiz and quiz:
@@ -488,6 +528,33 @@ def _finish_task(
     )
 
 
+def _handle_prepare_check(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, Any]:
+    """Write and verify new questions for an upcoming memory check."""
+    concept = task["concept"]
+    row = db.query_one("SELECT * FROM concepts WHERE objective_id=? AND name=?", (obj["id"], concept))
+    if not row or row["skipped"] or row["passed_day"] is None:
+        return {"skipped": True}
+    seen = [q["q"] for q in json.loads(row["quiz"] or "[]")]
+    quiz = llm.generate_memory_check(concept, obj["paper_text"], _sources_text(obj["id"], concept), seen)
+    source_blob = _source_blob(obj, concept)
+    flags: list[str] = []
+    if source_blob:
+        quiz, flags, _ = _verify_questions(task, obj, quiz, source_blob)
+        if not quiz:
+            raise llm.LLMError("No memory check question was supported by the paper or sources.")
+    _save_check(obj["id"], concept, quiz, verified=bool(source_blob))
+    db.log(f"Memory check ready for '{concept}'.", objective_id=obj["id"], category="memory")
+    return {"quiz_count": len(quiz), "verified": bool(source_blob), "flags": flags}
+
+
+def _save_check(objective_id: int, concept: str, questions: list[dict[str, Any]], verified: bool) -> None:
+    # If the concept lost its mastery while this ran, the check is no longer wanted.
+    db.execute(
+        "UPDATE concepts SET check_quiz=? WHERE objective_id=? AND name=? AND passed_day IS NOT NULL",
+        (json.dumps({"questions": questions, "verified": verified}), objective_id, concept),
+    )
+
+
 def _apply_fallback(task: dict[str, Any], obj: dict[str, Any], err_msg: str) -> bool:
     """Apply deterministic fallback when retries are exhausted, if available."""
     if task["kind"] == "extract":
@@ -536,6 +603,17 @@ def _apply_fallback(task: dict[str, Any], obj: dict[str, Any], err_msg: str) -> 
             category="fallback",
         )
         return True
+
+    if task["kind"] == "prepare_check":
+        row = db.query_one(
+            "SELECT quiz, quiz_verified FROM concepts WHERE objective_id=? AND name=?", (obj["id"], task["concept"])
+        )
+        _save_check(obj["id"], task["concept"], json.loads(row["quiz"]), verified=bool(row["quiz_verified"]))
+        _finish_task(task, obj, {"fallback": True}, used_fallback=True)
+        detail = f"Reused the original quiz as the memory check for '{task['concept']}' after error: {err_msg}"
+        db.record_recovery(obj["id"], "fallback", detail, task_id=task["id"])
+        db.log(detail, objective_id=obj["id"], level="warning", category="fallback")
+        return True
     return False
 
 
@@ -565,6 +643,8 @@ def step(objective_id: int | None = None) -> bool:
             out = _handle_prepare_lesson(task, obj)
         elif task["kind"] == "verify_quiz":
             out = _handle_verify_quiz(task, obj)
+        elif task["kind"] == "prepare_check":
+            out = _handle_prepare_check(task, obj)
         else:
             raise ValueError(f"Unknown task kind: {task['kind']}")
         # Re-read objective in case handler changed day/shortfall

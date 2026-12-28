@@ -78,7 +78,7 @@ def _schedules(api_get: Api, api_post: Api) -> None:
     if not data["digests"]:
         st.write("Nothing scheduled yet. Add a topic in the sidebar.")
     for digest in data["digests"]:
-        with st.container(border=True):
+        with st.container(key=f"card_digest_{digest['id']}"):
             _digest_card(digest, api_post)
 
 

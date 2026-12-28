@@ -94,6 +94,7 @@ def test_simulated_clock_and_readiness_report_metrics(temp_db):
         quiz = json.loads(c["quiz"])
         res = service.submit_quiz(oid, c["name"], [q["answer"] for q in quiz])
         assert res["passed"] is True
+    _run_all(oid)  # passing a quiz queues its memory check
 
     # Advance clock by 2 days (no missed concepts since all are mastered)
     clk = service.advance_clock(oid, days=2)

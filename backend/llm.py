@@ -307,6 +307,62 @@ def generate_study_pack(concept: str, paper_text: str, sources_text: str = "") -
     return validate_study_pack(ask_json(prompt))
 
 
+def generate_memory_check(
+    concept: str, paper_text: str, sources_text: str, seen_questions: list[str]
+) -> list[dict[str, Any]]:
+    """Write three new questions that test whether a passed concept is still remembered."""
+    _maybe_inject_ai_failure()
+    if config.is_mock_mode():
+        name = concept.lower()
+        return [
+            {
+                "q": f"[Sample check 1] Without notes, what is {concept} for in this paper?",
+                "options": [
+                    f"It is background the method builds on, including {name}",
+                    "It is only used to format the references",
+                    "It is never used after the introduction",
+                ],
+                "answer": 0,
+                "evidence": f"Why the paper relies on {name} in its method section.",
+            },
+            {
+                "q": f"[Sample check 2] What best shows that you still understand {concept}?",
+                "options": [
+                    "Recognising the name",
+                    "Remembering which page it is on",
+                    "Working through a concrete example yourself",
+                ],
+                "answer": 2,
+                "evidence": "One concrete worked example you can sketch on a slide.",
+            },
+            {
+                "q": f"[Sample check 3] Which part of {concept} should you be able to recall?",
+                "options": [
+                    "The year each reference was published",
+                    "The core intuition and notation",
+                    "The length of the paper",
+                ],
+                "answer": 1,
+                "evidence": f"Core intuition and notation for {name}.",
+            },
+        ]
+    prompt = (
+        f"A student passed a quiz on '{concept}' some days ago. Write 3 new multiple-choice questions that "
+        "test whether they still understand it, grounded strictly in the paper or reference source "
+        "snippets. Test the same ideas from a different angle; do not repeat or reword the earlier "
+        "questions. Include a verbatim 'evidence' quote from the paper or sources per question.\n"
+        'Return JSON: {"quiz":[{"q":str,"options":[str,str,str],"answer":int,"evidence":str}]}\n\n'
+        + wrap_untrusted("earlier_questions", "\n".join(f"- {q}" for q in seen_questions), max_chars=2000)
+        + "\n\n"
+        + wrap_untrusted("paper", paper_text, max_chars=8000)
+        + ("\n\n" + wrap_untrusted("sources", sources_text, max_chars=4000) if sources_text else "")
+    )
+    quiz = ask_json(prompt).get("quiz")
+    if not isinstance(quiz, list) or not quiz:
+        raise LLMError("Schema error: 'quiz' must be a non-empty list.")
+    return [validate_quiz_item(item) for item in quiz]
+
+
 def verify_quiz_item(item: dict[str, Any], source_text: str, concept: str) -> dict[str, Any]:
     """Verify a quiz question and marked answer strictly against paper and source text."""
     _maybe_inject_ai_failure()

@@ -5,7 +5,7 @@ from __future__ import annotations
 import heapq
 from typing import Any
 
-from backend.config import PASS_THRESHOLD
+from backend.config import MEMORY_CHECK_GAPS, PASS_THRESHOLD
 
 MAX_SKIP_IMPORTANCE = 2   # Only genuinely minor optional topics (1-2/5) may be proposed to skip
 MAX_SKIP_HOURS = 2.0      # Never propose skipping a long/time-intensive topic
@@ -131,6 +131,22 @@ def plan_today(
             today.append({"name": c["name"], "hours": hours})
             budget -= hours
     return today
+
+
+def memory_check_day(concept: dict[str, Any], deadline_day: int) -> int | None:
+    """Day a mastered concept should be checked again, or None if no check is needed.
+
+    The last useful day is the one before the deadline. Worked out from the last pass each time,
+    so it always follows the current deadline.
+    """
+    passed_day = concept["passed_day"]
+    if concept["skipped"] or passed_day is None or concept["mastery"] < PASS_THRESHOLD:
+        return None
+    last = int(deadline_day) - 1
+    if last <= int(passed_day):
+        return None
+    gap = MEMORY_CHECK_GAPS[min(int(concept["passes"]), len(MEMORY_CHECK_GAPS)) - 1]
+    return min(int(passed_day) + gap, last)
 
 
 def plan_sessions(

@@ -11,6 +11,7 @@ ENV_PATH = ROOT_DIR / ".env"
 PASS_THRESHOLD = 0.67
 MAX_TASK_RETRIES = 3
 MAX_QUIZ_REGEN = 2
+MEMORY_CHECK_GAPS = (2, 4, 8)  # days until the next check after each pass in a row
 
 # Scheduled research digests
 DIGEST_RETRY_DELAYS = (5, 30, 120)  # seconds to wait before each further attempt

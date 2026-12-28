@@ -55,6 +55,18 @@ writes a report, with nobody present.
 - To demo it live, schedule it two minutes ahead. **Run now** starts one immediately.
 - Design and failure behaviour: [docs/SCHEDULED_DIGEST_PLAN.md](docs/SCHEDULED_DIGEST_PLAN.md).
 
+## Memory Checks
+
+Passing a quiz once does not mean you will remember it on the day. Two days after a pass (then 4, then 8,
+and always before the deadline) the agent asks three new questions, prepared in the background and checked
+against the paper. If you have forgotten a topic, it goes back into the plan with extra revision.
+Options considered and design decisions: [docs/MEMORY_CHECKS_PLAN.md](docs/MEMORY_CHECKS_PLAN.md).
+
+## Appearance
+
+Pick **Auto**, **Light** or **Dark** at the top right. Auto follows your computer's setting. Colors are in
+`.streamlit/config.toml` and `frontend/style.css`. Start the app from the project folder so they load.
+
 ## Calendar File
 
 When the lessons are ready, the agent asks to save your study sessions to a calendar file. Nothing is

@@ -41,8 +41,10 @@ def create_objective(
     return db.query_one("SELECT * FROM objectives WHERE id=?", (obj_id,))  # type: ignore[return-value]
 
 
-def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dict[str, Any]:
-    """Grade a concept quiz, diagnose weak prerequisites on failure, and replan."""
+def submit_quiz(
+    objective_id: int, concept_name: str, answers: list[int], memory_check: bool = False
+) -> dict[str, Any]:
+    """Grade a concept quiz or a due memory check, diagnose weak prerequisites on failure, and replan."""
     obj = db.query_one("SELECT * FROM objectives WHERE id=?", (objective_id,))
     if not obj:
         raise ValueError("Objective not found.")
@@ -55,6 +57,14 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
         raise ValueError(f"No quiz prepared yet for '{concept_name}'.")
 
     quiz = json.loads(concept["quiz"])
+    today = int(obj["current_day"])
+    if memory_check:
+        check_day = planner.memory_check_day(concept, int(obj["deadline_day"]))
+        if check_day is None or check_day > today:
+            raise ValueError(f"No memory check is due for '{concept_name}'.")
+        if not concept["check_quiz"]:
+            raise ValueError(f"The memory check for '{concept_name}' is still being prepared.")
+        quiz = json.loads(concept["check_quiz"])["questions"]
     if len(answers) != len(quiz):
         raise ValueError(f"Please answer all {len(quiz)} questions before submitting.")
     for idx, ans in enumerate(answers):
@@ -74,9 +84,13 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
     if not passed:
         new_hours = round(min(float(concept["hours"]) + 0.5, 8.0), 2)
         # Leave at least the added revision unstudied, so the topic returns to the plan.
+        # A forgotten topic was studied before, so only the revision comes back.
+        studied = new_hours - 0.5
+        if not memory_check:
+            studied = min(float(concept["studied_hours"]), studied)
         db.execute(
-            "UPDATE concepts SET hours=?, studied_hours=min(studied_hours, ?) WHERE id=?",
-            (new_hours, new_hours - 0.5, concept["id"]),
+            "UPDATE concepts SET hours=?, studied_hours=?, passes=0, passed_day=NULL, check_quiz=NULL WHERE id=?",
+            (new_hours, studied, concept["id"]),
         )
         prereqs = json.loads(concept["prereqs"])
         if prereqs:
@@ -117,18 +131,25 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
         )
     else:
         db.execute("UPDATE concepts SET was_missed=0 WHERE id=?", (concept["id"],))
+        # Retaking the original quiz proves little, as its answers were already seen.
+        if memory_check or concept["passed_day"] is None:
+            db.execute(
+                "UPDATE concepts SET passes=passes+1, passed_day=?, check_quiz=NULL WHERE id=?",
+                (today, concept["id"]),
+            )
         db.log(
-            f"{concept_name}: {score:.0%}. Mastered!",
+            f"{concept_name}: {score:.0%}. {'Still remembered!' if memory_check else 'Mastered!'}",
             objective_id=objective_id,
             category="quiz",
         )
 
     db.execute(
-        "INSERT INTO mastery_events(objective_id, concept, day, score, passed, diagnosis, created_at) "
-        "VALUES(?,?,?,?,?,?,?)",
-        (objective_id, concept_name, int(obj["current_day"]), score, int(passed), diagnosis, time.time()),
+        "INSERT INTO mastery_events(objective_id, concept, day, score, passed, diagnosis, created_at, memory_check) "
+        "VALUES(?,?,?,?,?,?,?,?)",
+        (objective_id, concept_name, today, score, int(passed), diagnosis, time.time(), int(memory_check)),
     )
     sched = scheduler.replan_objective(objective_id)
+    fresh = db.query_one("SELECT * FROM concepts WHERE id=?", (concept["id"],))
     return {
         "concept": concept_name,
         "correct": correct,
@@ -137,6 +158,19 @@ def submit_quiz(objective_id: int, concept_name: str, answers: list[int]) -> dic
         "passed": passed,
         "diagnosis": diagnosis,
         "weak_prereqs": weak_prereqs,
+        "next_check_day": planner.memory_check_day(fresh, int(obj["deadline_day"])),
+        # Checks use new questions each time, so showing the answers gives nothing away.
+        "review": [
+            {
+                "q": q["q"],
+                "correct": ans == q["answer"],
+                "answer": q["options"][q["answer"]],
+                "evidence": q["evidence"],
+            }
+            for ans, q in zip(answers, quiz)
+        ]
+        if memory_check
+        else [],
         "shortfall_hours": sched.get("shortfall_hours", 0.0),
         "skip_proposal": sched.get("skip_proposal"),
     }
@@ -432,6 +466,9 @@ def get_state(objective_id: int | None = None) -> dict[str, Any]:
         c["studied"] = planner.remaining_hours(c) == 0
         c["quiz_verified"] = bool(c["quiz_verified"])
         c["mastered"] = float(c["mastery"]) >= config.PASS_THRESHOLD
+        c["check_quiz"] = json.loads(c["check_quiz"]) if c["check_quiz"] else None
+        c["check_day"] = planner.memory_check_day(c, int(obj["deadline_day"]))
+        c["check_due"] = c["check_day"] is not None and c["check_day"] <= int(obj["current_day"])
 
     tasks = db.query("SELECT * FROM tasks WHERE objective_id=? ORDER BY id ASC", (oid,))
     for t in tasks:
@@ -579,6 +616,8 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
         round(on_time_count / len(measured_deadline), 3) if measured_deadline else None
     )
 
+    checks = [e for e in state["mastery_events"] if e["memory_check"]]
+
     # 5. Human interventions
     interventions = db.query("SELECT * FROM interventions WHERE objective_id=? ORDER BY id DESC", (oid,))
 
@@ -634,6 +673,9 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
             "study_deadline_adherence_rate": study_deadline_adherence,
             "study_on_time": len(study_on_time),
             "study_deadline_measured": len(study_measured),
+            "memory_checks_taken": len(checks),
+            "memory_checks_passed": sum(1 for e in checks if e["passed"]),
+            "memory_checks_due": sum(1 for c in concepts if c["check_due"]),
             "human_interventions_count": len(interventions),
             "human_interventions": interventions,
         },
@@ -663,6 +705,8 @@ def format_report_markdown(report: dict[str, Any]) -> str:
         "",
         f"- **Readiness Score:** {report['readiness_score']:.0%} — **{report['verdict']}**",
         f"- **Concepts Mastered:** {report['mastered_count']}/{report['active_count']} ({_fmt_pct(report['student_mastery_rate'])})",
+        "- **Memory Checks Passed:** "
+        + (f"{m['memory_checks_passed']} of {m['memory_checks_taken']}" if m["memory_checks_taken"] else "None taken yet"),
         f"- **Study Deadline Adherence:** {_fmt_pct(m['study_deadline_adherence_rate'], 'N/A (no due concepts yet)')} ({m['study_on_time']}/{m['study_deadline_measured']} on time)",
         f"- **Overdue Unmastered Concepts:** {', '.join(report['overdue_concepts']) or 'None'}",
         f"- **Skipped Concepts:** {', '.join(report['skipped_concepts']) or 'None'}",

@@ -42,6 +42,7 @@ class ObjectiveCreate(BaseModel):
 class QuizSubmission(BaseModel):
     concept: str
     answers: list[int]
+    memory_check: bool = False
 
 
 class ClockAdvance(BaseModel):
@@ -105,7 +106,7 @@ def create_objective(body: ObjectiveCreate) -> dict[str, Any]:
 @app.post("/objectives/{objective_id}/quiz")
 def submit_quiz(objective_id: int, body: QuizSubmission) -> dict[str, Any]:
     try:
-        return service.submit_quiz(objective_id, body.concept, body.answers)
+        return service.submit_quiz(objective_id, body.concept, body.answers, body.memory_check)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
