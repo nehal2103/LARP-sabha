@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 from backend import config, db, digest, llm, planner, sources
@@ -32,7 +33,6 @@ def recover_interrupted(objective_id: int | None = None) -> int:
             "resume",
             f"Resumed interrupted task #{row['id']}: {label}",
             task_id=row["id"],
-            succeeded=True,
         )
         db.log(
             f"Recovered interrupted task #{row['id']} ({label}) after restart.",
@@ -143,7 +143,69 @@ def replan_objective(objective_id: int) -> dict[str, Any]:
             level="warning",
             category="replan",
         )
+    offer_calendar(objective_id)
     return sched
+
+
+def offer_calendar(objective_id: int) -> None:
+    """Keep one pending request to save the current study sessions to a calendar file.
+
+    Asks once lessons are ready, and again only if the plan differs from the last one decided on.
+    """
+    with db.transaction() as con:
+        obj = con.execute("SELECT * FROM objectives WHERE id=?", (objective_id,)).fetchone()
+        preparing = con.execute(
+            "SELECT 1 FROM tasks WHERE objective_id=? AND status IN ('pending', 'running')", (objective_id,)
+        ).fetchone()
+        if not obj or preparing:
+            return
+        concepts = con.execute(
+            "SELECT * FROM concepts WHERE objective_id=? ORDER BY pos ASC", (objective_id,)
+        ).fetchall()
+        day = int(obj["current_day"])
+        sessions, unplaced = planner.plan_sessions(
+            [dict(c) for c in concepts], day, int(obj["deadline_day"]), float(obj["hours_per_day"])
+        )
+        history = con.execute(
+            "SELECT * FROM approvals WHERE objective_id=? AND kind='change_calendar' ORDER BY id", (objective_id,)
+        ).fetchall()
+        pending = next((a for a in history if a["status"] == "pending"), None)
+        decided = [a for a in history if a["status"] in ("approved", "rejected")]
+        saved = [json.loads(a["details"]) for a in decided if a["status"] == "approved"]
+        seen = json.loads(decided[-1]["details"]).get("sessions", []) if decided else []
+
+        now = time.time()
+        if not sessions or sessions == [s for s in seen if s["day"] >= day]:
+            if pending:
+                con.execute(
+                    "UPDATE approvals SET status='superseded', resolved_at=? WHERE id=?", (now, pending["id"])
+                )
+            return
+
+        hours = sum(s["hours"] for s in sessions)
+        count = f"{len(sessions)} study session{'s' if len(sessions) != 1 else ''} ({hours:g}h)"
+        summary = (
+            f"Your plan changed. Update the calendar file with {count}?"
+            if saved
+            else f"Your study plan is ready. Save {count} to a calendar file?"
+        )
+        if unplaced:
+            summary += f" Another {unplaced:g}h does not fit before the deadline and is left out."
+        details = {"first_day": day, "sessions": sessions, "unplaced_hours": unplaced}
+        if saved and "start_at" in saved[-1]:
+            start = datetime.fromisoformat(saved[-1]["start_at"]) + timedelta(days=day - saved[-1]["first_day"])
+            details["suggested_start"] = start.isoformat()
+        if pending:
+            con.execute(
+                "UPDATE approvals SET summary=?, details=? WHERE id=?",
+                (summary, json.dumps(details), pending["id"]),
+            )
+        else:
+            con.execute(
+                "INSERT INTO approvals(objective_id, kind, summary, details, status, created_at) "
+                "VALUES(?, 'change_calendar', ?, ?, 'pending', ?)",
+                (objective_id, summary, json.dumps(details), now),
+            )
 
 
 def _handle_extract(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, Any]:
@@ -345,7 +407,6 @@ def _handle_verify_quiz(task: dict[str, Any], obj: dict[str, Any]) -> dict[str, 
                     "quiz_regeneration",
                     f"Regenerated Q{idx + 1} for '{concept}' ({last_reason})",
                     task_id=task["id"],
-                    succeeded=True,
                 )
                 db.log(
                     f"Quiz Q{idx + 1} for '{concept}' rejected ({last_reason}). Regenerating "
@@ -438,7 +499,6 @@ def _apply_fallback(task: dict[str, Any], obj: dict[str, Any], err_msg: str) -> 
             "fallback",
             f"Used fallback concept list for task #{task['id']} after error: {err_msg}",
             task_id=task["id"],
-            succeeded=True,
         )
         db.log(
             f"Task #{task['id']} exhausted retries; used fallback concept plan.",
@@ -468,7 +528,6 @@ def _apply_fallback(task: dict[str, Any], obj: dict[str, Any], err_msg: str) -> 
             "fallback",
             f"Used fallback study pack for '{task['concept']}' after error: {err_msg}",
             task_id=task["id"],
-            succeeded=True,
         )
         db.log(
             f"Task #{task['id']} ({task['concept']}) exhausted retries; used fallback guide.",
@@ -527,7 +586,6 @@ def step(objective_id: int | None = None) -> bool:
                 "retry",
                 f"Retrying task #{task['id']} ({retries}/{max_retries}) in {backoff}s: {err_msg}",
                 task_id=task["id"],
-                succeeded=True,
             )
             db.log(
                 f"Task #{task['id']} failed ({err_msg}). Retry {retries}/{max_retries} in {backoff}s.",
@@ -546,7 +604,6 @@ def step(objective_id: int | None = None) -> bool:
                     "failed",
                     f"Task #{task['id']} failed permanently: {err_msg}",
                     task_id=task["id"],
-                    succeeded=False,
                 )
                 db.log(
                     f"Task #{task['id']} failed after {retries} attempts. Needs your attention.",
@@ -554,6 +611,7 @@ def step(objective_id: int | None = None) -> bool:
                     level="error",
                     category="error",
                 )
+    offer_calendar(obj["id"])
     return True
 
 

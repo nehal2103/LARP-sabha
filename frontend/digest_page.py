@@ -108,7 +108,9 @@ def _digest_card(digest: dict[str, Any], api_post: Api) -> None:
         (cols[2], "Recovered tasks", "recovered"),
     ):
         value = m[key]
-        col.metric(label, f"{value['good']} of {value['total']}" if value["total"] else "No data")
+        # Finished runs with no problems say nothing about recovery.
+        empty = "Not tested" if key == "recovered" else "No data"
+        col.metric(label, f"{value['good']} of {value['total']}" if value["total"] else empty)
     cols[3].metric("Started by hand", m["manual_runs"]["total"])
 
     for index, run in enumerate(digest["runs"]):

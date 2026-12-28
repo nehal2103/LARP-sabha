@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import requests
@@ -56,6 +57,49 @@ def extract_pdf_text(uploaded_file: Any) -> str:
 
 def _fmt_pct(val: float | None) -> str:
     return "N/A" if val is None else f"{val:.0%}"
+
+
+def _calendar_request(ap: dict[str, Any]) -> None:
+    """Show exactly which sessions would be saved, and let the user pick when they start."""
+    details = ap["details"]
+    suggested = datetime.combine(date.today(), time(18))
+    if details.get("suggested_start"):
+        suggested = datetime.fromisoformat(details["suggested_start"])
+    if suggested <= datetime.now():
+        suggested = datetime.combine(date.today(), suggested.time())
+        if suggested <= datetime.now():
+            suggested += timedelta(days=1)
+
+    dc, tc = st.columns(2)
+    first = dc.date_input(
+        f"Date of study day {details['first_day']}",
+        value=suggested.date(),
+        min_value=date.today(),
+        key=f"ap_date_{ap['id']}",
+    )
+    starts = tc.time_input("Daily start time", value=suggested.time(), key=f"ap_time_{ap['id']}")
+    st.dataframe(
+        [
+            {
+                "Date": f"{first + timedelta(days=s['day'] - details['first_day']):%a %d %b}",
+                "Topic": s["name"],
+                "Hours": s["hours"],
+            }
+            for s in details["sessions"]
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
+    if details.get("suggested_start"):
+        st.caption("If you already imported the earlier file, delete those sessions from your calendar first.")
+    yes, no = st.columns(2)
+    if yes.button("Approve and save", key=f"ap_yes_{ap['id']}", type="primary"):
+        start_at = datetime.combine(first, starts).isoformat()
+        if api_post(f"/approvals/{ap['id']}/decide", {"approved": True, "start_at": start_at}):
+            st.rerun()
+    if no.button("Not now", key=f"ap_no_{ap['id']}"):
+        if api_post(f"/approvals/{ap['id']}/decide", {"approved": False}):
+            st.rerun()
 
 
 st.set_page_config(page_title="Paper Prep Tutor", layout="wide")
@@ -183,6 +227,9 @@ with tab_plan:
         for ap in pending_approvals:
             with st.container(border=True):
                 st.write(ap["summary"])
+                if ap["kind"] == "change_calendar":
+                    _calendar_request(ap)
+                    continue
                 note = st.text_input(
                     "Note (optional — paste an open URL for missing sources)",
                     key=f"ap_note_{ap['id']}",
@@ -194,6 +241,17 @@ with tab_plan:
                 if bc2.button("Keep as is", key=f"ap_no_{ap['id']}"):
                     if api_post(f"/approvals/{ap['id']}/decide", {"approved": False, "note": note}):
                         st.rerun()
+
+    if state.get("calendar"):
+        cal = state["calendar"]
+        with st.container(border=True):
+            st.write(f"**Calendar file saved** with {cal['sessions']} study sessions.")
+            st.caption(f"{cal['path']}  \nOpen it, or import it into Google Calendar, Outlook or Apple Calendar.")
+            ics = requests.get(f"{API_URL}/objectives/{oid}/calendar.ics", timeout=10)
+            if ics.ok:
+                st.download_button(
+                    "Download calendar file", data=ics.content, file_name=cal["name"], mime="text/calendar"
+                )
 
     st.subheader("Prerequisite Map")
     if concepts:
@@ -350,6 +408,17 @@ with tab_report:
                 st.warning("Review quizzes against paper: " + ", ".join(report["unverified_quizzes"]))
             else:
                 st.write("**Quiz grounding:** All ready quizzes checked against paper & sources.")
+
+        st.subheader("Agent Reliability")
+        a1, a2, a3 = st.columns(3)
+        a1.metric("Finished without help", f"{m['tasks_auto_done']} of {m['tasks_total']} tasks")
+        a2.metric(
+            "Recovered from problems",
+            m["recovery_text"],
+            help="Tasks that failed or were interrupted, then finished properly by themselves. "
+            "Tasks still running, or finished with backup material, are not counted as recovered.",
+        )
+        a3.metric("Your decisions and changes", m["human_interventions_count"])
 
         dl1, dl2 = st.columns(2)
         md_resp = requests.get(f"{API_URL}/report.md", params={"objective_id": oid}, timeout=10)

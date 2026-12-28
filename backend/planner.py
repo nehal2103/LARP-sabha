@@ -133,6 +133,34 @@ def plan_today(
     return today
 
 
+def plan_sessions(
+    concepts: list[dict[str, Any]],
+    current_day: int,
+    deadline_day: int,
+    hours_per_day: float,
+    pass_threshold: float = PASS_THRESHOLD,
+) -> tuple[list[dict[str, Any]], float]:
+    """Lay the remaining study out as [{"day", "name", "hours"}], never exceeding the daily hours.
+
+    Also returns the hours that do not fit before the deadline.
+    """
+    sessions: list[dict[str, Any]] = []
+    day, free = int(current_day), float(hours_per_day)
+    unplaced = 0.0
+    for c in _to_study(concepts, pass_threshold):
+        left = remaining_hours(c)
+        while left > 0 and day < deadline_day:
+            hours = round(min(left, free), 2)
+            if hours > 0:
+                sessions.append({"day": day, "name": c["name"], "hours": hours})
+            left = round(left - hours, 2)
+            free = round(free - hours, 2)
+            if free <= 0:
+                day, free = day + 1, float(hours_per_day)
+        unplaced += left
+    return sessions, round(unplaced, 2)
+
+
 def compute_schedule(
     concepts: list[dict[str, Any]],
     current_day: int,

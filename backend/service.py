@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import date, datetime
 from typing import Any
 
-from backend import config, db, planner, scheduler
+from backend import calendar_file, config, db, planner, scheduler
 
 
 def create_objective(
@@ -258,6 +259,16 @@ def request_approval(
     valid_kinds = {"skip_concept", "buy_material", "change_calendar", "missing_source"}
     if kind not in valid_kinds:
         raise ValueError(f"Approval kind must be one of {sorted(valid_kinds)}.")
+    if kind == "change_calendar":
+        # The scheduler builds these from the plan, so approving one always has something to save.
+        scheduler.offer_calendar(objective_id)
+        pending = db.query_one(
+            "SELECT * FROM approvals WHERE objective_id=? AND kind='change_calendar' AND status='pending'",
+            (objective_id,),
+        )
+        if not pending:
+            raise ValueError("There are no new study sessions to save to a calendar file.")
+        return pending
     aid = db.execute(
         "INSERT INTO approvals(objective_id, kind, concept, summary, details, status, created_at) "
         "VALUES(?,?,?,?,?,'pending',?)",
@@ -267,8 +278,13 @@ def request_approval(
     return db.query_one("SELECT * FROM approvals WHERE id=?", (aid,))  # type: ignore[return-value]
 
 
-def decide_approval(approval_id: int, approved: bool, note: str = "") -> dict[str, Any]:
-    """Approve or reject a pending human-approval request."""
+def decide_approval(
+    approval_id: int, approved: bool, note: str = "", start_at: datetime | None = None
+) -> dict[str, Any]:
+    """Approve or reject a pending human-approval request.
+
+    Approving a calendar request needs start_at: the real date and time of its first study day.
+    """
     ap = db.query_one("SELECT * FROM approvals WHERE id=?", (approval_id,))
     if not ap:
         raise ValueError("Approval request not found.")
@@ -278,6 +294,9 @@ def decide_approval(approval_id: int, approved: bool, note: str = "") -> dict[st
     now = time.time()
     status = "approved" if approved else "rejected"
     clean_note = (note or "").strip()
+    if ap["kind"] == "change_calendar" and approved:
+        # Save first: if that fails, the request stays open and can be approved again.
+        clean_note = _save_calendar(ap, start_at)
     db.execute(
         "UPDATE approvals SET status=?, decision_note=?, resolved_at=? WHERE id=?",
         (status, clean_note, now, approval_id),
@@ -326,6 +345,39 @@ def decide_approval(approval_id: int, approved: bool, note: str = "") -> dict[st
         db.log(f"Approval {status}: {ap['summary']}", objective_id=obj_id, category="approval")
 
     return db.query_one("SELECT * FROM approvals WHERE id=?", (approval_id,))  # type: ignore[return-value]
+
+
+def _save_calendar(ap: dict[str, Any], start_at: datetime | None) -> str:
+    """Write the approved sessions to the plan's calendar file and describe what was saved."""
+    if start_at is None:
+        raise ValueError("Choose the date and time of your first study session.")
+    start_at = start_at.replace(tzinfo=None, second=0, microsecond=0)
+    if start_at.date() < date.today():
+        raise ValueError("The first study session cannot be in the past.")
+    details = json.loads(ap["details"])
+    if not details.get("sessions"):
+        raise ValueError("This request has no study sessions to save.")
+    obj = db.query_one("SELECT * FROM objectives WHERE id=?", (ap["objective_id"],))
+    try:
+        path = calendar_file.save(obj, details, start_at, revision=ap["id"])
+    except OSError as exc:
+        raise ValueError(f"Could not save the calendar file: {exc}") from exc
+    details["start_at"] = start_at.isoformat()
+    db.execute("UPDATE approvals SET details=? WHERE id=?", (json.dumps(details), ap["id"]))
+    return f"saved {len(details['sessions'])} study sessions to {path.name}, starting {start_at:%d %b %Y %H:%M}"
+
+
+def get_calendar(objective_id: int) -> dict[str, Any] | None:
+    """Return the approved calendar file, or None if none was approved or it was removed."""
+    ap = db.query_one(
+        "SELECT * FROM approvals WHERE objective_id=? AND kind='change_calendar' AND status='approved' "
+        "ORDER BY id DESC",
+        (objective_id,),
+    )
+    path = calendar_file.path_for(objective_id)
+    if not ap or not path.is_file():
+        return None
+    return {"path": str(path), "name": path.name, "sessions": len(json.loads(ap["details"]).get("sessions", []))}
 
 
 def retry_task(task_id: int) -> dict[str, Any]:
@@ -412,9 +464,39 @@ def get_state(objective_id: int | None = None) -> dict[str, Any]:
         "sources": sources,
         "tasks": tasks,
         "approvals": approvals,
+        "calendar": get_calendar(oid),
         "mastery_events": mastery_events,
         "logs": logs,
     }
+
+
+def _recovery_outcomes(tasks: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, int]:
+    """Count tasks that hit a problem by how they ended, each task once.
+
+    A task recovered only if it finished properly by itself. Falling back to generic material,
+    dropping quiz questions, or needing a manual retry does not count.
+    """
+    troubled = {e["task_id"] for e in events}
+    requizzed = {e["task_id"] for e in events if e["kind"] == "quiz_regeneration"}
+    counts = {"recovered": 0, "not_recovered": 0, "in_progress": 0}
+    for t in tasks:
+        if t["id"] not in troubled or t["status"] == "skipped":
+            continue
+        if t["status"] in ("pending", "running"):
+            counts["in_progress"] += 1
+            continue
+        lost_questions = t["id"] in requizzed and bool((t["output"] or {}).get("flags"))
+        clean = t["status"] == "done" and not (t["used_fallback"] or t["needed_human"] or lost_questions)
+        counts["recovered" if clean else "not_recovered"] += 1
+    return counts
+
+
+def _recovery_text(m: dict[str, Any]) -> str:
+    """Describe the recovery metric without claiming anything that has not happened."""
+    settled = m["tasks_recovered"] + m["tasks_not_recovered"]
+    if settled:
+        return f"{m['tasks_recovered']} of {settled}"
+    return "In progress" if m["tasks_recovering"] else "Not tested"
 
 
 def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
@@ -477,14 +559,15 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
     done_tasks = [t for t in eligible_tasks if t["status"] == "done"]
     auto_rate = round(len(auto_done) / len(eligible_tasks), 3) if eligible_tasks else None
 
-    # 2. Recovery from interruptions (None / N/A when no recovery events occurred)
+    # 2. Recovery from problems (None when nothing has gone wrong and finished yet)
     recoveries = db.query("SELECT * FROM recovery_events WHERE objective_id=? ORDER BY id DESC", (oid,))
     resumes = sum(1 for r in recoveries if r["kind"] == "resume")
     retries = sum(1 for r in recoveries if r["kind"] == "retry")
     fallbacks = sum(1 for r in recoveries if r["kind"] == "fallback")
     quiz_regens = sum(1 for r in recoveries if r["kind"] == "quiz_regeneration")
-    recovery_succeeded = sum(1 for r in recoveries if r["succeeded"])
-    recovery_rate = round(recovery_succeeded / len(recoveries), 3) if recoveries else None
+    recovery = _recovery_outcomes(tasks, recoveries)
+    settled = recovery["recovered"] + recovery["not_recovered"]
+    recovery_rate = round(recovery["recovered"] / settled, 3) if settled else None
 
     # 3. Scheduling correctness (None / N/A when no tasks have run yet)
     sched_check = planner.check_scheduling_correctness(tasks)
@@ -515,7 +598,7 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
             f"0/{len(active_concepts)} so far. Take the concept quizzes to measure your readiness."
         )
 
-    return {
+    report = {
         "objective": obj,
         "verdict": verdict,
         "summary_note": summary_note,
@@ -533,6 +616,9 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
             "tasks_done": len(done_tasks),
             "tasks_total": len(eligible_tasks),
             "recovery_rate": recovery_rate,
+            "tasks_recovered": recovery["recovered"],
+            "tasks_not_recovered": recovery["not_recovered"],
+            "tasks_recovering": recovery["in_progress"],
             "resumes": resumes,
             "retries": retries,
             "fallbacks": fallbacks,
@@ -553,6 +639,8 @@ def get_readiness_report(objective_id: int | None = None) -> dict[str, Any]:
         },
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    report["metrics"]["recovery_text"] = _recovery_text(report["metrics"])
+    return report
 
 
 def _fmt_pct(value: float | None, na_label: str = "N/A") -> str:
@@ -595,6 +683,15 @@ def format_report_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- **{g['name']}** — mastery {g['mastery']:.0%}, due day {g['due_day']}, {g['hours']}h")
     else:
         lines.append("- None! All active concepts mastered.")
+
+    lines.extend([
+        "",
+        "## Agent Reliability",
+        "",
+        f"- **Tasks finished without help:** {m['tasks_auto_done']} of {m['tasks_total']}",
+        f"- **Recovered after a problem:** {m['recovery_text']}",
+        f"- **Your decisions and changes:** {m['human_interventions_count']}",
+    ])
 
     if m["human_interventions"]:
         lines.extend(["", "## Plan Changes & Approvals", ""])

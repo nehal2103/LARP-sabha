@@ -7,10 +7,11 @@ state after a restart, and starts the task execution loop.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from backend import config, db, digest, scheduler, service
@@ -61,6 +62,7 @@ class ApprovalRequest(BaseModel):
 class ApprovalDecision(BaseModel):
     approved: bool
     note: str = ""
+    start_at: datetime | None = Field(default=None, description="First study session; calendar requests only")
 
 
 class FailureInjection(BaseModel):
@@ -143,9 +145,17 @@ def create_approval(objective_id: int, body: ApprovalRequest) -> dict[str, Any]:
 @app.post("/approvals/{approval_id}/decide")
 def decide_approval(approval_id: int, body: ApprovalDecision) -> dict[str, Any]:
     try:
-        return service.decide_approval(approval_id, body.approved, body.note)
+        return service.decide_approval(approval_id, body.approved, body.note, body.start_at)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/objectives/{objective_id}/calendar.ics")
+def get_calendar(objective_id: int) -> FileResponse:
+    calendar = service.get_calendar(objective_id)
+    if not calendar:
+        raise HTTPException(status_code=404, detail="No calendar file has been approved for this plan.")
+    return FileResponse(calendar["path"], media_type="text/calendar", filename=calendar["name"])
 
 
 @app.post("/tasks/{task_id}/retry")

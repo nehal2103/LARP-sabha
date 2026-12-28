@@ -128,7 +128,6 @@ CREATE TABLE IF NOT EXISTS recovery_events (
     objective_id INTEGER NOT NULL,
     task_id INTEGER,
     kind TEXT NOT NULL,
-    succeeded INTEGER NOT NULL DEFAULT 1,
     detail TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
@@ -333,12 +332,11 @@ def record_recovery(
     kind: str,
     detail: str,
     task_id: int | None = None,
-    succeeded: bool = True,
 ) -> None:
+    """Note that a task hit a problem. Whether it recovered depends on how the task ends."""
     execute(
-        "INSERT INTO recovery_events(objective_id, task_id, kind, succeeded, detail, created_at) "
-        "VALUES(?,?,?,?,?,?)",
-        (objective_id, task_id, kind, int(succeeded), redact_secrets(detail), time.time()),
+        "INSERT INTO recovery_events(objective_id, task_id, kind, detail, created_at) VALUES(?,?,?,?,?)",
+        (objective_id, task_id, kind, redact_secrets(detail), time.time()),
     )
 
 

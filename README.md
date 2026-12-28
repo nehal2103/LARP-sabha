@@ -55,6 +55,19 @@ writes a report, with nobody present.
 - To demo it live, schedule it two minutes ahead. **Run now** starts one immediately.
 - Design and failure behaviour: [docs/SCHEDULED_DIGEST_PLAN.md](docs/SCHEDULED_DIGEST_PLAN.md).
 
+## Calendar File
+
+When the lessons are ready, the agent asks to save your study sessions to a calendar file. Nothing is
+written until you pick a start date and time and press **Approve and save**. The file goes to
+`calendars/study_plan_<id>.ics` and can be imported into Google Calendar, Outlook or Apple Calendar.
+If the plan later changes, the agent asks again before updating the file.
+
+## Reliability Numbers
+
+The readiness report counts a task as recovered only once it has finished properly by itself after a
+failure or restart. Backup material, dropped quiz questions and manual retries do not count. If nothing
+has gone wrong, it says **Not tested**.
+
 ## Demo Walkthrough
 
 1. Upload a paper (or leave blank in mock mode) and set a **7-day deadline** → **Start Objective**.
