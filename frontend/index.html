@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Paper Prep Tutor</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script>
+      // Set before the first paint, so the page never flashes the wrong theme.
+      document.documentElement.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="bar">
+      <a class="brand" href="#/today" aria-label="Paper Prep Tutor, home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h9.5L19 9v10.5H5z" /><path d="m8.5 13.8 2.4 2.4 4.8-5" /></svg>
+        <span>Paper Prep Tutor</span>
+      </a>
+      <nav id="nav" aria-label="Main" hidden></nav>
+      <div class="bar-end">
+        <div id="theme"></div>
+        <button id="new-plan" class="button small" hidden>New plan</button>
+      </div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+    <div id="toast" popover="manual" role="status" aria-live="polite"></div>
+    <dialog id="sheet"></dialog>
+  </body>
+</html>

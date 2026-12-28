@@ -1,4 +1,4 @@
-"""FastAPI backend for Paper Prep Tutor.
+"""FastAPI backend for Paper Prep Tutor. Also serves the web page in frontend/.
 
 On startup, initializes SQLite, recovers any interrupted tasks left in 'running'
 state after a restart, and starts the task execution loop.
@@ -6,15 +6,22 @@ state after a restart, and starts the task execution loop.
 
 from __future__ import annotations
 
+import io
+import mimetypes
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import config, db, digest, scheduler, service
+
+MAX_PDF_BYTES = 40 * 1024 * 1024
+MAX_PAPER_CHARS = 200_000
 
 bg_scheduler = scheduler.BackgroundScheduler(poll_interval=1.0)
 
@@ -34,7 +41,7 @@ app = FastAPI(title="Paper Prep Tutor", version="1.0.0", lifespan=lifespan)
 
 class ObjectiveCreate(BaseModel):
     title: str = Field(default="Paper study objective", max_length=200)
-    paper_text: str = Field(default="", max_length=200_000)
+    paper_text: str = Field(default="", max_length=MAX_PAPER_CHARS)
     deadline_day: int = Field(ge=1, le=90, default=7)
     hours_per_day: float = Field(gt=0, le=16, default=2.0)
 
@@ -87,6 +94,34 @@ def health() -> dict[str, str]:
 @app.get("/state")
 def get_state(objective_id: int | None = None) -> dict[str, Any]:
     return service.get_state(objective_id)
+
+
+def read_pdf(data: bytes) -> dict[str, Any]:
+    """Extract the selectable text of a PDF."""
+    from pypdf import PdfReader
+
+    try:
+        pages = [page.extract_text() or "" for page in PdfReader(io.BytesIO(data)).pages]
+    except Exception as exc:  # pypdf raises many kinds of error on damaged or locked files
+        raise ValueError("This file could not be read as a PDF.") from exc
+    text = "\n".join(pages).strip()
+    if not text:
+        raise ValueError("This PDF has no selectable text. It may be a scan. Paste the text instead.")
+    return {"text": text[:MAX_PAPER_CHARS], "pages": len(pages), "shortened": len(text) > MAX_PAPER_CHARS}
+
+
+@app.post("/papers/text")
+async def paper_text(request: Request) -> dict[str, Any]:
+    """Read an uploaded PDF, sent as the raw request body, and return its text. Nothing is stored."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_PDF_BYTES:
+            raise HTTPException(status_code=413, detail="This PDF is larger than 40 MB.")
+    try:
+        return await run_in_threadpool(read_pdf, bytes(data))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/objectives")
@@ -236,3 +271,18 @@ def get_report(objective_id: int | None = None) -> dict[str, Any]:
 @app.get("/report.md", response_class=PlainTextResponse)
 def get_report_markdown(objective_id: int | None = None) -> str:
     return service.format_report_markdown(service.get_readiness_report(objective_id))
+
+
+class PageFiles(StaticFiles):
+    """Serves the web page, asking browsers to check for a newer copy on every visit."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Any:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+# Windows can list .js as plain text, which browsers refuse to run.
+mimetypes.add_type("text/javascript", ".js")
+# Added last, so it only answers addresses that no route above uses.
+app.mount("/", PageFiles(directory=config.ROOT_DIR / "frontend", html=True), name="page")

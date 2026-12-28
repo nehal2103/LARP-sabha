@@ -1,0 +1,13 @@
+node_modules/
+out/
+app-copy/
+.env
+*.db*
+*.pdf
+__pycache__/
+capture/db/
+capture/*.pdf
+.agents/
+.claude/
+skills-lock.json
+music/loop.wav

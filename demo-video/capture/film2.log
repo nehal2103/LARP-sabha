@@ -1,0 +1,4 @@
+== research
+shot research-form {'form': {'x': 424, 'y': 302, 'w': 1072, 'h': 335}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 199}}
+done schedule [('search_openalex', 'done', 0, 0), ('search_arxiv', 'done', 0, 0), ('rank_papers', 'done', 0, 0), ('summarize_paper', 'done', 0, 0), ('summarize_paper', 'done', 0, 0), ('compile_digest', 'done', 0, 0)]
+shot research {'card': {'x': 424, 'y': 673, 'w': 1072, 'h': 1643}, 'run': {'x': 450, 'y': 913, 'w': 1021, 'h': 44}, 'report': {'x': 450, 'y': 1026, 'w': 704, 'h': 1210}, 'steps': {'x': 450, 'y': 973, 'w': 1021, 'h': 22}, 'figures': {'x': 450, 'y': 791, 'w': 1021, 'h': 82}}

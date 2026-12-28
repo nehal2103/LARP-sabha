@@ -73,5 +73,5 @@ after trouble, and runs started by hand. A measure with no data says "No data", 
 - `backend/db.py`: new tables, `run_id` columns, transaction helper
 - `backend/sources.py`, `backend/llm.py`: recent-paper search; ranking and summaries
 - `backend/scheduler.py`, `run_worker.py`: start due runs, pass digest tasks on
-- `backend/api.py`, `frontend/digest_page.py`: endpoints and screen
+- `backend/api.py`, `frontend/research.js`: endpoints and screen
 - `tests/test_schedule.py`, `tests/test_digest.py`

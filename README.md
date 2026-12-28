@@ -12,7 +12,7 @@ quiz results, and produces a readiness report with PS09 evaluation metrics.
 - **Planner:** Plain Python (`backend/planner.py`) — cycle removal, topological ordering, priority/dependency/hours scheduling, leaf skip proposals
 - **LLM:** OpenAI-compatible JSON client (`backend/llm.py`) with strict schema validation, timeouts, untrusted-data delimiters, and deterministic mock mode
 - **Sources:** OpenAlex + arXiv open-access search (`backend/sources.py`) with paywall skipping and relevance scoring (never invents URLs)
-- **Frontend:** Streamlit (`frontend/app.py`) — graph, today's plan, study & quiz, task table, activity log, readiness report & metrics
+- **Frontend:** A web page in plain HTML, CSS and JavaScript (`frontend/`), served by the backend. No build step
 
 ## Quick Start
 
@@ -25,17 +25,13 @@ copy .env.example .env      # macOS/Linux: cp .env.example .env
 
 Leave `LLM_API_KEY` empty in `.env` for offline **mock mode**. Fill `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` for a live OpenAI-compatible provider.
 
-### Run (two terminals)
+### Run
 
-Terminal 1 — FastAPI backend + autonomous scheduler:
 ```bash
-python -m uvicorn backend.api:app --reload
+python -m uvicorn backend.api:app
 ```
 
-Terminal 2 — Streamlit UI:
-```bash
-python -m streamlit run frontend/app.py
-```
+Open http://127.0.0.1:8000. The same command runs the page, the API and the background agent.
 
 Optional standalone worker (if running separately from FastAPI):
 ```bash
@@ -44,7 +40,7 @@ python -m backend.run_worker
 
 ## Scheduled Research Summaries
 
-Choose **Scheduled research summary** at the top of the page, enter a topic, and pick a day and time.
+Open **Research**, enter a topic, and pick a day and time.
 At that time the agent searches OpenAlex and arXiv, checks relevance, summarizes the best papers and
 writes a report, with nobody present.
 
@@ -64,8 +60,8 @@ Options considered and design decisions: [docs/MEMORY_CHECKS_PLAN.md](docs/MEMOR
 
 ## Appearance
 
-Pick **Auto**, **Light** or **Dark** at the top right. Auto follows your computer's setting. Colors are in
-`.streamlit/config.toml` and `frontend/style.css`. Start the app from the project folder so they load.
+White, off-white, gray and black, with red, green and yellow only on status icons. Pick auto, light or dark at
+the top right; auto follows your device. All colors are at the top of `frontend/style.css`.
 
 ## Calendar File
 
@@ -82,12 +78,13 @@ has gone wrong, it says **Not tested**.
 
 ## Demo Walkthrough
 
-1. Upload a paper (or leave blank in mock mode) and set a **7-day deadline** → **Start Objective**.
-2. Watch the **prerequisite graph**, **open sources**, **schedule**, and **verified study packs** appear.
-3. Click **Fail AI** / **Fail check** / **Simulate paywalled source** to see retries with backoff, quiz regeneration, and missing-source approval requests.
-4. **Fail a quiz** to see weak-prerequisite diagnosis, added revision time, and replanning.
-5. **Kill the FastAPI server** midway, restart it, and watch interrupted `running` tasks resume automatically.
-6. **Advance the simulated clock** or **move the deadline earlier**, approve a skip, and download the **Readiness Report**.
+1. Drop in a paper (optional in sample mode), keep **7** days, and press **Build my plan**.
+2. Watch the lessons being prepared on **Today**. Point at a topic on the map to see what to learn first.
+3. Stop the server while it is working, start it again, and watch it carry on. **Report** then shows the recovery.
+4. Under **Needs you**, approve the calendar file.
+5. In **Learn**, fail a quiz to see the weak prerequisite and the extra revision. Pass another.
+6. Press **Mark today complete** twice. A memory check for the topic you passed is now due.
+7. Change the deadline and watch the days rearrange. Download the report from **Report**.
 
 ## Tests
 

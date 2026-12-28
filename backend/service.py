@@ -498,6 +498,9 @@ def get_state(objective_id: int | None = None) -> dict[str, Any]:
         "objective": safe_obj,
         "concepts": concepts,
         "today": planner.plan_today(concepts, int(obj["current_day"]), float(obj["hours_per_day"])),
+        "sessions": planner.plan_sessions(
+            concepts, int(obj["current_day"]), int(obj["deadline_day"]), float(obj["hours_per_day"])
+        )[0],
         "sources": sources,
         "tasks": tasks,
         "approvals": approvals,

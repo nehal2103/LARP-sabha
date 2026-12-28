@@ -1,0 +1,28 @@
+== plan
+shot days {'days': {'x': 400, 'y': 381, 'w': 1120, 'h': 279}, 'now': {'x': 424, 'y': 385, 'w': 129, 'h': 267}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 210}, 'last': {'x': 1367, 'y': 385, 'w': 129, 'h': 267}}
+shot map {'map': {'x': 424, 'y': 1389, 'w': 1072, 'h': 304}}
+shot map-lit {'map': {'x': 424, 'y': 1389, 'w': 1072, 'h': 304}, 'node': {'x': 1196, 'y': 1507, 'w': 172, 'h': 68}}
+shot lesson {'article': {'x': 744, 'y': 111, 'w': 704, 'h': 1280}, 'prose': {'x': 744, 'y': 219, 'w': 704, 'h': 483}, 'quiz': {'x': 744, 'y': 880, 'w': 704, 'h': 510}, 'question': {'x': 772, 'y': 976, 'w': 648, 'h': 261}, 'tick': {'x': 772, 'y': 1337, 'w': 322, 'h': 22}, 'refs': {'x': 744, 'y': 720, 'w': 704, 'h': 123}}
+== quizzes
+shot passed {'quiz': {'x': 744, 'y': 880, 'w': 704, 'h': 222}}
+shot working {'progress': {'x': 424, 'y': 309, 'w': 1072, 'h': 40}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 210}}
+stopped the app during prepare_check Large Language Models (LLMs)
+shot offline {'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 210}, 'progress': {'x': 424, 'y': 309, 'w': 1072, 'h': 40}}
+shot resumed {'progress': {'x': 424, 'y': 309, 'w': 1072, 'h': 40}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 210}}
+shot report {'agent': {'x': 424, 'y': 999, 'w': 1072, 'h': 176}, 'recovered': {'x': 789, 'y': 1070, 'w': 341, 'h': 105}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 273}}
+== approval
+shot approval {'needs': {'x': 424, 'y': 778, 'w': 1072, 'h': 305}, 'card': {'x': 424, 'y': 826, 'w': 1072, 'h': 256}, 'button': {'x': 478, 'y': 1031, 'w': 151, 'h': 34}}
+shot approved {'needs': {'x': 424, 'y': 778, 'w': 1072, 'h': 128}, 'saved': {'x': 424, 'y': 826, 'w': 1072, 'h': 79}}
+== memory
+shot check-due {'needs': {'x': 424, 'y': 778, 'w': 1072, 'h': 288}, 'row': {'x': 424, 'y': 826, 'w': 1072, 'h': 79}, 'days': {'x': 400, 'y': 381, 'w': 1120, 'h': 341}, 'now': {'x': 693, 'y': 385, 'w': 129, 'h': 329}}
+shot check {'quiz': {'x': 744, 'y': 239, 'w': 704, 'h': 576}, 'title': {'x': 744, 'y': 111, 'w': 704, 'h': 51}, 'question': {'x': 772, 'y': 376, 'w': 648, 'h': 285}}
+shot faded {'quiz': {'x': 744, 'y': 239, 'w': 704, 'h': 759}, 'title': {'x': 744, 'y': 111, 'w': 704, 'h': 51}, 'score': {'x': 772, 'y': 311, 'w': 648, 'h': 26}}
+shot returned {'focus': {'x': 424, 'y': 1268, 'w': 1072, 'h': 208}, 'row': {'x': 424, 'y': 1317, 'w': 1072, 'h': 79}, 'days': {'x': 400, 'y': 381, 'w': 1120, 'h': 310}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 210}}
+shot returned-dark {'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 210}, 'days': {'x': 400, 'y': 381, 'w': 1120, 'h': 310}}
+== research
+shot research-form {'form': {'x': 424, 'y': 302, 'w': 1072, 'h': 335}, 'hero': {'x': 424, 'y': 67, 'w': 1072, 'h': 199}}
+Traceback (most recent call last):
+  File "D:\LARP-sabha\demo-video\capture\film.py", line 159, in <module>
+    runs = get("/digests")["digests"][0]["runs"]
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^
+IndexError: list index out of range
