@@ -304,6 +304,41 @@ with st.sidebar:
     if st.button("Refresh", icon=":material/refresh:", use_container_width=True):
         st.rerun()
 
+suggested_resp = api_get("/digests/papers", {"limit": 10})
+suggested_papers = (suggested_resp or {}).get("papers", [])
+if suggested_papers:
+    with st.expander(f"Suggested papers from Scheduled Research Summary ({len(suggested_papers)})", expanded=not obj):
+        for p in suggested_papers:
+            pc1, pc2 = st.columns([4, 1])
+            with pc1:
+                st.markdown(f"**[{p['title']}]({p['url']})**")
+                meta = f"Topic: {p['topic']} · {p['provider']} · Relevance: {p['relevance']:.0%}"
+                if p.get("published"):
+                    meta += f" · {p['published']}"
+                st.caption(meta)
+                blurb = (p.get("summary") or p.get("abstract") or "").strip()
+                if blurb:
+                    st.write(blurb[:350] + ("…" if len(blurb) > 350 else ""))
+            with pc2:
+                if st.button("Study this paper", key=f"study_paper_{p['id']}", use_container_width=True):
+                    parts = [p["title"]]
+                    if p.get("abstract"):
+                        parts.append(p["abstract"])
+                    if p.get("summary"):
+                        parts.append(p["summary"])
+                    res = api_post(
+                        "/objectives",
+                        {
+                            "title": p["title"],
+                            "paper_text": "\n\n".join(parts),
+                            "deadline_day": int(days),
+                            "hours_per_day": float(hpd),
+                        },
+                    )
+                    if res:
+                        st.success(f"Started study plan for '{p['title']}'.")
+                        st.rerun()
+
 if not obj:
     with st.container(key="card_welcome"):
         st.subheader("Start with a paper")
