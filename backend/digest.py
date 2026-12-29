@@ -559,6 +559,33 @@ def get_report(run_id: int) -> str:
     return run["report"]
 
 
+def list_suggested_papers(limit: int = 10) -> list[dict[str, Any]]:
+    """Return the most recent unique papers selected by scheduled research digests."""
+    rows = db.query(
+        """
+        SELECT p.id, p.run_id, p.digest_id, d.topic, p.paper_key, p.title, p.url,
+               p.abstract, p.published, p.provider, p.relevance, p.reason, p.summary
+        FROM digest_papers p
+        JOIN digests d ON d.id = p.digest_id
+        WHERE p.decision = 'selected'
+        ORDER BY p.id DESC
+        LIMIT ?
+        """,
+        (max(limit * 3, 20),),
+    )
+    seen: set[str] = set()
+    papers: list[dict[str, Any]] = []
+    for row in rows:
+        key = row["paper_key"]
+        if key in seen:
+            continue
+        seen.add(key)
+        papers.append(row)
+        if len(papers) >= limit:
+            break
+    return papers
+
+
 def _metrics(digest_id: int) -> dict[str, dict[str, int]]:
     """Counts as {good, total}. A total of 0 means no data yet, not 100%."""
     runs = db.query("SELECT * FROM digest_runs WHERE digest_id=? AND status!='running'", (digest_id,))

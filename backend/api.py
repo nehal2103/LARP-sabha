@@ -250,6 +250,11 @@ def resume_digest(digest_id: int) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/digests/papers")
+def list_suggested_papers(limit: int = 10) -> dict[str, Any]:
+    return {"papers": digest.list_suggested_papers(limit=max(1, min(limit, 50)))}
+
+
 @app.get("/digests/runs/{run_id}/report.md", response_class=PlainTextResponse)
 def get_digest_report(run_id: int) -> str:
     try:
