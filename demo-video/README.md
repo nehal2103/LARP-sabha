@@ -28,4 +28,14 @@ calls listen for in `src/scenes/`; the preview names any that are missing.
 
 The music is original, made by `music/compose.py`, so there is nobody to credit.
 
+## The walkthrough video
+
+`out/walkthrough.mp4` is a silent tour of the real app, under two minutes.
+
+- `walkthrough/record.py` uses the app like a person would and films it, one stage at a time.
+- `walkthrough/edit.py` shortens the waits, plans the zooms and warns if the result is too long.
+- To render it again: `npx remotion render walkthrough/src/index.tsx Walkthrough out/walkthrough.mp4 --public-dir=walkthrough/public --muted`
+
+The footage itself is large, so Git skips it.
+
 Demo paper: Reflexion, Shinn et al., 2023, [arXiv 2303.11366](https://arxiv.org/abs/2303.11366), CC BY 4.0.

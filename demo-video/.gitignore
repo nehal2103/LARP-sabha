@@ -11,3 +11,5 @@ capture/*.pdf
 .claude/
 skills-lock.json
 music/loop.wav
+walkthrough/raw/
+walkthrough/public/
